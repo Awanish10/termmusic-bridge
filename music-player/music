@@ -480,11 +480,15 @@ cli_remote_bridge() {
 
 launch_menu_auto_attach() {
     check_dependencies || exit 1
-    configure_runtime_paths "daemon"
-    if mpv_is_running; then
+    if find_active_playback_runtime; then
         CLEANUP_ON_EXIT=false
     else
-        configure_runtime_paths "session"
+        configure_runtime_paths "daemon"
+        if mpv_is_running; then
+            CLEANUP_ON_EXIT=false
+        else
+            configure_runtime_paths "session"
+        fi
     fi
     init_directories || exit 1
     ui_main_menu
@@ -498,15 +502,20 @@ main() {
 
     if [[ "${1:-}" == "live" || "${1:-}" == "attach" ]]; then
         check_dependencies || exit 1
-        configure_runtime_paths "daemon"
-        CLEANUP_ON_EXIT=false
-        if ! mpv_is_running; then
-            ui_msg_warn "No background playback running. Opening Menu UI..."
-            CLEANUP_ON_EXIT=true
-            launch_menu_auto_attach
+        if find_active_playback_runtime; then
+            CLEANUP_ON_EXIT=false
+            ui_live_player "attach"
             exit 0
         fi
-        ui_live_player "attach"
+        configure_runtime_paths "daemon"
+        if mpv_is_running; then
+            CLEANUP_ON_EXIT=false
+            ui_live_player "attach"
+            exit 0
+        fi
+        ui_msg_warn "No active playback running. Opening Menu UI..."
+        CLEANUP_ON_EXIT=true
+        launch_menu_auto_attach
         exit 0
     fi
 

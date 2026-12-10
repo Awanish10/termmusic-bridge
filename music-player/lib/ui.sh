@@ -1076,7 +1076,7 @@ ui_main_menu() {
             "$C_CYAN" "$C_RESET" "$C_CYAN" "$C_RESET" "$C_CYAN" "$C_RESET" \
             "$C_CYAN" "$C_RESET" "$C_CYAN" "$C_RESET" "$C_CYAN" "$C_RESET" \
             "$C_MAGENTA" "$C_RESET" "$C_CYAN" "$C_RESET"
-        if [[ "${MUSIC_DAEMON_MODE:-false}" == "true" ]]; then
+        if [[ "${CLEANUP_ON_EXIT:-true}" == "false" ]]; then
             printf '  %s[d]%s Detach' "$C_YELLOW" "$C_RESET"
         fi
         printf '\n\n'
@@ -1113,11 +1113,11 @@ ui_main_menu() {
                 ;;
             11) ui_volume_control ;;
             d|D|detach)
-                if [[ "${MUSIC_DAEMON_MODE:-false}" == "true" ]]; then
+                if [[ "${CLEANUP_ON_EXIT:-true}" == "false" ]]; then
                     printf '\n%sDetached — music keeps playing in background.%s\n' "$C_CYAN" "$C_RESET"
                     return 0
                 fi
-                set_flash err "Not attached to a background daemon."
+                set_flash err "Not attached to a background player."
                 ;;
             12|exit|quit)
                 CLEANUP_ON_EXIT=true
@@ -1126,7 +1126,7 @@ ui_main_menu() {
                 return 0
                 ;;
             q|Q)
-                if [[ "${MUSIC_DAEMON_MODE:-false}" == "true" ]]; then
+                if [[ "${CLEANUP_ON_EXIT:-true}" == "false" ]]; then
                     printf '\n%sDetached — music keeps playing in background.%s\n' "$C_CYAN" "$C_RESET"
                     return 0
                 fi
