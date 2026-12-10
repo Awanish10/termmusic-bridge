@@ -151,7 +151,8 @@ On **Termux**:
 
 ### Local Playback & Features
 ```zsh
-music                                    # Interactive TUI
+music                                    # Interactive TUI (auto-attaches if daemon running; 'd' to detach)
+music live                               # Attach Live Player UI to daemon ('q' to minimize/detach)
 music "Arijit Singh Kesariya"            # Search & play
 music --daemon "Kesariya"                # Background playback
 music --radio "Kesariya"                 # 25-track YouTube Mix queue

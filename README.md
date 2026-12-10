@@ -9,6 +9,7 @@ A lightweight, pure-Bash terminal YouTube Music player (**TermMusic**) paired wi
 ### 1. TermMusic Player (`music`)
 - **Interactive Terminal UI** (`music`) + **Direct CLI** (`music "song name"`, `--playlist`, `--file`, `--shuffle`)
 - **Background Daemon Mode** (`music --daemon ...`, `music ctl status|pause|next|prev|vol|sleep|save|stop`)
+- **Attach & Minimize/Detach UI** (`music live` / `music` auto-attaches to running playback; press `q` in live view or `d` in menu to detach without stopping music)
 - **Auto-Radio Mix** (`music --radio "song"`) — builds a 25-track YouTube Mix queue automatically
 - **Sleep Timer** (`--sleep 30m`, `music ctl sleep off`) — smoothly fades volume out before stopping
 - **Offline Download** (`--save "song"`, `music ctl save`) — saves tracks as `.opus` to `~/Music/Offline/`

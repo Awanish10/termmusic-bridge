@@ -44,7 +44,9 @@ print_help() {
 ${C_BOLD}${C_CYAN}${APP_NAME}${C_RESET} v${APP_VERSION} — Lightweight Terminal YouTube Music Player
 
 ${C_BOLD}Usage:${C_RESET}
-  music                               Launch interactive terminal UI
+  music                               Launch interactive terminal UI (auto-attaches if playing)
+  music live                          Attach Live Player UI to background daemon
+  music ui                            Open full Menu UI attached to background daemon
   music "<song name>"                 Search YouTube & play top match
   music "<youtube_url>"               Play a YouTube video or playlist URL
   music --playlist "<url>"            Play a YouTube playlist URL
@@ -452,6 +454,9 @@ cli_remote_bridge() {
     local quoted_args=""
     local a
     case "$first" in
+        live|ui|attach)
+            exec ssh -t "$remote_host" "${env_prefix} music $first"
+            ;;
         status|pause|toggle|next|prev|stop|shuffle|mute|vol|volume|sleep|save)
             for a in "$@"; do
                 quoted_args+=" $(printf '%q' "$a")"
@@ -469,11 +474,35 @@ cli_remote_bridge() {
     esac
 }
 
+launch_menu_auto_attach() {
+    check_dependencies || exit 1
+    configure_runtime_paths "daemon"
+    if mpv_is_running; then
+        CLEANUP_ON_EXIT=false
+    else
+        configure_runtime_paths "session"
+    fi
+    init_directories || exit 1
+    ui_main_menu
+}
+
 main() {
-    if (( $# == 0 )); then
+    if (( $# == 0 )) || [[ "${1:-}" == "ui" ]]; then
+        launch_menu_auto_attach
+        exit 0
+    fi
+
+    if [[ "${1:-}" == "live" || "${1:-}" == "attach" ]]; then
         check_dependencies || exit 1
-        init_directories || exit 1
-        ui_main_menu
+        configure_runtime_paths "daemon"
+        CLEANUP_ON_EXIT=false
+        if ! mpv_is_running; then
+            ui_msg_warn "No background playback running. Opening Menu UI..."
+            CLEANUP_ON_EXIT=true
+            launch_menu_auto_attach
+            exit 0
+        fi
+        ui_live_player "attach"
         exit 0
     fi
 

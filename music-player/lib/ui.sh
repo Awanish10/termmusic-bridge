@@ -238,6 +238,10 @@ ui_live_player() {
             printf '  %s[Space/p]%s Pause  %s[n]%s Next  %s[b]%s Prev  %s[+/-]%s Vol  %s[m]%s Mute  %s[s]%s Shuffle  %s[q]%s Quit\033[K\n' \
                 "$C_CYAN" "$C_RESET" "$C_CYAN" "$C_RESET" "$C_CYAN" "$C_RESET" \
                 "$C_CYAN" "$C_RESET" "$C_CYAN" "$C_RESET" "$C_CYAN" "$C_RESET" "$C_RED" "$C_RESET"
+        elif [[ "$mode" == "attach" ]]; then
+            printf '  %s[Space/p]%s Pause  %s[n]%s Next  %s[b]%s Prev  %s[+/-]%s Vol  %s[m]%s Mute  %s[s]%s Shuffle  %s[q]%s Detach\033[K\n' \
+                "$C_CYAN" "$C_RESET" "$C_CYAN" "$C_RESET" "$C_CYAN" "$C_RESET" \
+                "$C_CYAN" "$C_RESET" "$C_CYAN" "$C_RESET" "$C_CYAN" "$C_RESET" "$C_YELLOW" "$C_RESET"
         else
             printf '  %s[Space/p]%s Pause  %s[n]%s Next  %s[b]%s Prev  %s[+/-]%s Vol  %s[m]%s Mute  %s[s]%s Shuffle  %s[q]%s Menu\033[K\n' \
                 "$C_CYAN" "$C_RESET" "$C_CYAN" "$C_RESET" "$C_CYAN" "$C_RESET" \
@@ -1067,10 +1071,14 @@ ui_main_menu() {
         printf '  %s11.%s Volume Control\n' "$C_CYAN" "$C_RESET"
         printf '  %s12.%s Exit\n\n' "$C_RED" "$C_RESET"
 
-        printf '  %sQuick:%s %s[p]%s Pause/Resume  %s[s]%s Stop  %s[n]%s Next  %s[b]%s Prev  %s[+/-]%s Vol  %s[l]%s Live Player  %s[r]%s Refresh\n\n' \
+        printf '  %sQuick:%s %s[p]%s Pause/Resume  %s[s]%s Stop  %s[n]%s Next  %s[b]%s Prev  %s[+/-]%s Vol  %s[l]%s Live Player  %s[r]%s Refresh' \
             "$C_GRAY" "$C_RESET" \
             "$C_CYAN" "$C_RESET" "$C_CYAN" "$C_RESET" "$C_CYAN" "$C_RESET" \
             "$C_CYAN" "$C_RESET" "$C_CYAN" "$C_RESET" "$C_CYAN" "$C_RESET" "$C_CYAN" "$C_RESET"
+        if [[ "${MUSIC_DAEMON_MODE:-false}" == "true" ]]; then
+            printf '  %s[d]%s Detach' "$C_YELLOW" "$C_RESET"
+        fi
+        printf '\n\n'
 
         local choice
         printf '%sSelect option [1-12]: %s' "$C_BOLD" "$C_RESET"
@@ -1103,7 +1111,24 @@ ui_main_menu() {
                 fi
                 ;;
             11) ui_volume_control ;;
-            12|q|Q|exit|quit)
+            d|D|detach)
+                if [[ "${MUSIC_DAEMON_MODE:-false}" == "true" ]]; then
+                    printf '\n%sDetached — music keeps playing in background.%s\n' "$C_CYAN" "$C_RESET"
+                    return 0
+                fi
+                set_flash err "Not attached to a background daemon."
+                ;;
+            12|exit|quit)
+                CLEANUP_ON_EXIT=true
+                player_stop >/dev/null 2>&1 || true
+                printf '\n%sGoodbye! Thanks for listening with %s.%s\n' "$C_CYAN" "$APP_NAME" "$C_RESET"
+                return 0
+                ;;
+            q|Q)
+                if [[ "${MUSIC_DAEMON_MODE:-false}" == "true" ]]; then
+                    printf '\n%sDetached — music keeps playing in background.%s\n' "$C_CYAN" "$C_RESET"
+                    return 0
+                fi
                 player_stop >/dev/null 2>&1 || true
                 printf '\n%sGoodbye! Thanks for listening with %s.%s\n' "$C_CYAN" "$APP_NAME" "$C_RESET"
                 return 0
