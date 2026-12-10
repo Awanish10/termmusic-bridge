@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+# ==============================================================================
+# drop — Send files or folders to the paired device's Downloads folder
+# ==============================================================================
+set -euo pipefail
+
+if [[ -n "${TERMUX_VERSION:-}" || -d "/data/data/com.termux" ]]; then
+    PEER_HOST="${MUSIC_LAPTOP_HOST:-laptop}"
+    DEST_DIR="${LAPTOP_DROP_DIR:-~/Downloads/}"
+else
+    PEER_HOST="${MUSIC_PHONE_HOST:-phone}"
+    DEST_DIR="${PHONE_DROP_DIR:-~/storage/downloads/}"
+fi
+
+if (( $# == 0 )) || [[ "${1:-}" == "-h" || "${1:-}" == "--help" ]]; then
+    cat <<EOF
+Usage: drop <file_or_dir>...
+
+Sends files/directories to ${PEER_HOST}:${DEST_DIR}.
+EOF
+    exit 0
+fi
+
+rsync -av --progress -- "$@" "${PEER_HOST}:${DEST_DIR}"

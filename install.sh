@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# install.sh — Installer for TermMusic & Bidirectional Ubuntu <-> Termux Bridge
+# install.sh — One-command installer for TermMusic & Ubuntu <-> Termux Bridge
 # ==============================================================================
 set -euo pipefail
 
@@ -55,17 +55,21 @@ install_music_player() {
 
 install_bridge_tools() {
     mkdir -p -- "$HOME/bin"
+    log_info "Installing shared bridge utilities (music-pair, music-sync, drop, grab)..."
+    cp -f -- "$REPO_DIR/bridge/common/"* "$HOME/bin/"
+    chmod +x "$HOME/bin/music-pair" "$HOME/bin/music-sync" "$HOME/bin/drop" "$HOME/bin/grab"
+
     if [[ "$IS_TERMUX" == "true" ]]; then
-        log_info "Installing Termux bridge utilities and shortcuts..."
+        log_info "Installing Termux clipboard & Termux:Widget shortcuts..."
         cp -f -- "$REPO_DIR/bridge/termux/bin/"* "$HOME/bin/"
-        chmod +x "$HOME/bin/"*
+        chmod +x "$HOME/bin/pclip"
         mkdir -p -- "$HOME/.shortcuts"
         cp -f -- "$REPO_DIR/bridge/termux/shortcuts/"* "$HOME/.shortcuts/"
         chmod +x "$HOME/.shortcuts/"*
     else
-        log_info "Installing Ubuntu bridge utilities..."
+        log_info "Installing Ubuntu clipboard & phone-ctl utilities..."
         cp -f -- "$REPO_DIR/bridge/ubuntu/"* "$HOME/bin/"
-        chmod +x "$HOME/bin/music-sync" "$HOME/bin/drop" "$HOME/bin/grab" "$HOME/bin/pclip" "$HOME/bin/phone-ctl"
+        chmod +x "$HOME/bin/pclip" "$HOME/bin/phone-ctl"
         ln -sf "$HOME/bin/phone-ctl" "$HOME/bin/ring-phone"
         ln -sf "$HOME/bin/phone-ctl" "$HOME/bin/notify-phone"
     fi
@@ -96,16 +100,23 @@ EOF
 }
 
 SKIP_DEPS=false
+RUN_PAIR=false
 for arg in "$@"; do
     case "$arg" in
         --skip-deps) SKIP_DEPS=true ;;
+        --pair)      RUN_PAIR=true ;;
         -h|--help)
             cat <<EOF
-Usage: ./install.sh [--skip-deps]
+Usage: ./install.sh [--skip-deps] [--pair]
 
-Installs TermMusic and Ubuntu <-> Termux bridge tools for the current OS.
+  --skip-deps   Skip apt/pkg package installation (copy scripts & configure PATH only)
+  --pair        Launch the interactive "music-pair" SSH setup wizard after installing
 EOF
             exit 0
+            ;;
+        *)
+            printf 'Unknown option: %s\n' "$arg" >&2
+            exit 1
             ;;
     esac
 done
@@ -116,7 +127,12 @@ install_bridge_tools
 configure_shell
 
 log_ok "Installation complete!"
-printf '\nNext steps:\n'
-printf '  1. Reload your shell: source ~/.zshrc (or ~/.bashrc)\n'
-printf '  2. Configure passwordless SSH host alias ("phone" or "laptop") using templates/ssh-config.example\n'
-printf '  3. See SETUP.md for full bidirectional bridge setup & security guidelines.\n'
+if [[ "$RUN_PAIR" == "true" ]]; then
+    exec "$HOME/bin/music-pair"
+fi
+
+printf '\n\033[1mNext steps:\033[0m\n'
+printf '  1. Reload your shell:  source ~/.zshrc   (or ~/.bashrc)\n'
+printf '  2. Test local player:  music "Arijit Singh Kesariya"\n'
+printf '  3. Pair your devices:  music-pair        (sets up passwordless SSH safely)\n'
+printf '  4. Full guide:         see SETUP.md\n'

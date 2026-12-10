@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+# ==============================================================================
+# grab — Pull files from the paired device's Downloads folder
+# ==============================================================================
+set -euo pipefail
+
+if [[ -n "${TERMUX_VERSION:-}" || -d "/data/data/com.termux" ]]; then
+    PEER_HOST="${MUSIC_LAPTOP_HOST:-laptop}"
+    PEER_DL_DIR="${LAPTOP_DROP_DIR:-~/Downloads}"
+    LOCAL_DEST="${HOME}/storage/downloads/"
+else
+    PEER_HOST="${MUSIC_PHONE_HOST:-phone}"
+    PEER_DL_DIR="${PHONE_DROP_DIR:-~/storage/downloads}"
+    LOCAL_DEST="${HOME}/Downloads/"
+fi
+
+if (( $# == 0 )) || [[ "${1:-}" == "-h" || "${1:-}" == "--help" ]]; then
+    cat <<EOF
+Usage: grab <filename_or_remote_path> [local_destination]
+
+Pulls a file from ${PEER_HOST}:${PEER_DL_DIR}/ into ${LOCAL_DEST}
+(or specify a full remote path starting with ~/ or /).
+EOF
+    exit 0
+fi
+
+src="$1"
+dest="${2:-$LOCAL_DEST}"
+mkdir -p -- "$LOCAL_DEST"
+
+if [[ "$src" == /* || "$src" == "~/"* ]]; then
+    remote_path="$src"
+else
+    remote_path="${PEER_DL_DIR}/${src}"
+fi
+
+rsync -av --progress -- "${PEER_HOST}:${remote_path}" "$dest"

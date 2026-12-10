@@ -734,11 +734,11 @@ handoff_current_playback() {
         return 1
     fi
 
-    if printf '%s\n' "$state_blob" | ssh "$remote_host" "${env_prefix} music ctl _handoff_load"; then
+    if printf '%s\n' "$state_blob" | ssh -o BatchMode=yes "$remote_host" "${env_prefix} music ctl _handoff_load"; then
         player_stop >/dev/null 2>&1 || true
         return 0
     fi
-    LAST_ERROR_MSG="Failed to hand off playback to $target."
+    LAST_ERROR_MSG="Failed to reach \"$remote_host\". Run \"music-pair\" to link devices (or check sshd)."
     return 1
 }
 
@@ -765,7 +765,10 @@ pull_playback_from_peer() {
         return 1
     fi
 
-    ssh "$remote_host" "${env_prefix} music handoff ${local_role}"
+    if ! ssh -o BatchMode=yes "$remote_host" "${env_prefix} music handoff ${local_role}"; then
+        LAST_ERROR_MSG="Could not pull from \"$remote_host\". Ensure a song is playing there and run \"music-pair\" if unpaired."
+        return 1
+    fi
 }
 
 # Outputs lines of: video_id<TAB>duration<TAB>title
@@ -1122,11 +1125,11 @@ handoff_current_playback() {
         return 1
     fi
 
-    if printf '%s\n' "$state_blob" | ssh "$remote_host" "${env_prefix} music ctl _handoff_load"; then
+    if printf '%s\n' "$state_blob" | ssh -o BatchMode=yes "$remote_host" "${env_prefix} music ctl _handoff_load"; then
         player_stop >/dev/null 2>&1 || true
         return 0
     fi
-    LAST_ERROR_MSG="Failed to hand off playback to $target."
+    LAST_ERROR_MSG="Failed to reach \"$remote_host\". Run \"music-pair\" to link devices (or check sshd)."
     return 1
 }
 
@@ -1153,7 +1156,10 @@ pull_playback_from_peer() {
         return 1
     fi
 
-    ssh "$remote_host" "${env_prefix} music handoff ${local_role}"
+    if ! ssh -o BatchMode=yes "$remote_host" "${env_prefix} music handoff ${local_role}"; then
+        LAST_ERROR_MSG="Could not pull from \"$remote_host\". Ensure a song is playing there and run \"music-pair\" if unpaired."
+        return 1
+    fi
 }
 
 # ------------------------------------------------------------------------------

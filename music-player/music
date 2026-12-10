@@ -57,10 +57,10 @@ ${C_BOLD}Usage:${C_RESET}
   music --sleep <30m|off>             Set sleep timer with fade-out (with play or ctl)
   music --save "<song/url>"           Download track as .opus to ~/Music/Offline
   music ctl <cmd>                     Control daemon (status|pause|next|prev|stop|shuffle|mute|vol|sleep|save)
-  music handoff [phone|laptop] [--ui|--live]
-                                      Move live playback + position to other device
+  music push [phone|laptop] [--ui|--live]
+                                      Push active song + position to other device (alias: handoff)
   music pull [phone|laptop] [--ui|--live]
-                                      Pull active playback from other device onto this device
+                                      Pull active song + position from other device onto here
   music --phone [args...]             Control TermMusic on your phone (SSH Host 'phone')
   music --laptop [args...]            Control TermMusic on your laptop (SSH Host 'laptop')
   music --help                        Show this help message
@@ -102,6 +102,7 @@ ${C_BOLD}Remote Control (--phone / --laptop):${C_RESET}
   music --phone shuffle | mute | stop    Shuffle queue, mute, or stop
 
 ${C_BOLD}Ubuntu <-> Phone Bridge Utilities:${C_RESET}
+  music-pair                             Interactive SSH pairing wizard (phone <-> laptop)
   music-sync [sync|push|pull]            Sync ~/Music/Playlists/ with peer
   drop <file...>                         Send files -> peer Downloads
   grab <file> [dest]                     Pull peer Downloads -> local Downloads
@@ -505,6 +506,12 @@ cli_remote_bridge() {
         env_prefix='PATH="$HOME/bin:$HOME/.local/bin:$PATH"'
     fi
 
+    if ! ssh -q -o BatchMode=yes -o ConnectTimeout=4 "$remote_host" true 2>/dev/null; then
+        ui_msg_err "Cannot reach SSH host \"$remote_host\"."
+        printf 'Tip: Run "music-pair" to link devices (or start "sshd" on Termux).\n' >&2
+        return 1
+    fi
+
     if (( $# == 0 )); then
         exec ssh -t "$remote_host" "${env_prefix} music"
     fi
@@ -602,7 +609,7 @@ main() {
         exit $?
     fi
 
-    if [[ "${1:-}" == "handoff" ]]; then
+    if [[ "${1:-}" == "handoff" || "${1:-}" == "push" ]]; then
         shift
         cli_handoff "$@"
         exit $?

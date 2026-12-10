@@ -1,0 +1,116 @@
+#!/usr/bin/env bash
+# ==============================================================================
+# music-pair — Interactive SSH pairing wizard for Ubuntu <-> Termux Bridge
+# Stores real IPs/usernames ONLY in local ~/.ssh/config (never in repo files).
+# ==============================================================================
+set -euo pipefail
+
+IS_TERMUX=false
+if [[ -n "${TERMUX_VERSION:-}" || -d "/data/data/com.termux" ]]; then
+    IS_TERMUX=true
+fi
+
+if [[ "${1:-}" == "-h" || "${1:-}" == "--help" ]]; then
+    cat <<EOF
+Usage: music-pair
+
+Interactive wizard to link your Ubuntu laptop and Android Termux phone
+using passwordless Ed25519 SSH keys and ~/.ssh/config host aliases
+("phone" on Ubuntu, "laptop" on Termux).
+EOF
+    exit 0
+fi
+
+printf '\033[1;36m=== TermMusic Bridge — Device Pairing Wizard ===\033[0m\n\n'
+
+if [[ "$IS_TERMUX" == "true" ]]; then
+    alias_name="${MUSIC_LAPTOP_HOST:-laptop}"
+    default_port="22"
+    peer_label="Ubuntu Laptop"
+    local_ip=$(ip -4 addr show 2>/dev/null | awk '/inet 100\./{print $2}' | cut -d/ -f1 | head -n1 || true)
+    printf 'Your Termux user : %s\n' "$(whoami)"
+    [[ -n "$local_ip" ]] && printf 'Your Tailscale IP: %s\n' "$local_ip"
+    printf 'Termux SSH port  : 8022 (make sure "sshd" is running)\n\n'
+else
+    alias_name="${MUSIC_PHONE_HOST:-phone}"
+    default_port="8022"
+    peer_label="Android Termux Phone"
+    local_ip=$(tailscale ip -4 2>/dev/null | head -n1 || true)
+    printf 'Your Laptop user : %s\n' "$(whoami)"
+    [[ -n "$local_ip" ]] && printf 'Your Tailscale IP: %s\n' "$local_ip"
+    printf 'Laptop SSH port  : 22\n\n'
+fi
+
+read -r -p "Enter ${peer_label} IP (Tailscale or Wi-Fi IP): " peer_ip
+peer_ip="${peer_ip// /}"
+if [[ -z "$peer_ip" ]]; then
+    printf 'Error: IP address cannot be empty.\n' >&2
+    exit 1
+fi
+
+read -r -p "Enter ${peer_label} username (run 'whoami' there): " peer_user
+peer_user="${peer_user// /}"
+if [[ -z "$peer_user" ]]; then
+    printf 'Error: Username cannot be empty.\n' >&2
+    exit 1
+fi
+
+read -r -p "Enter ${peer_label} SSH port [${default_port}]: " peer_port
+peer_port="${peer_port// /}"
+peer_port="${peer_port:-$default_port}"
+
+mkdir -p -- "$HOME/.ssh"
+chmod 700 -- "$HOME/.ssh"
+
+key_file="$HOME/.ssh/id_ed25519"
+if [[ ! -f "$key_file" ]]; then
+    printf '\nGenerating Ed25519 SSH key...\n'
+    ssh-keygen -t ed25519 -N "" -f "$key_file" -C "termmusic-bridge"
+fi
+
+printf '\nCopying SSH public key to %s@%s:%s (enter peer password once if asked)...\n' \
+    "$peer_user" "$peer_ip" "$peer_port"
+ssh-copy-id -i "${key_file}.pub" -p "$peer_port" "${peer_user}@${peer_ip}"
+
+ssh_cfg="$HOME/.ssh/config"
+touch -- "$ssh_cfg"
+chmod 600 -- "$ssh_cfg"
+
+# Remove previous block for this alias cleanly if re-pairing
+if grep -qE "^Host ${alias_name}$" "$ssh_cfg"; then
+    python3 - "$ssh_cfg" "$alias_name" <<'PY'
+import sys
+path, alias = sys.argv[1], sys.argv[2]
+lines = open(path, encoding="utf-8").splitlines(keepends=True)
+out, skip = [], False
+for line in lines:
+    stripped = line.strip()
+    if stripped.startswith("Host "):
+        skip = (stripped == f"Host {alias}")
+    if not skip:
+        out.append(line)
+open(path, "w", encoding="utf-8").writelines(out)
+PY
+fi
+
+cat >> "$ssh_cfg" <<EOF
+
+Host ${alias_name}
+    HostName ${peer_ip}
+    Port ${peer_port}
+    User ${peer_user}
+    IdentityFile ~/.ssh/id_ed25519
+    IdentitiesOnly yes
+    ControlMaster auto
+    ControlPath ~/.ssh/cm-%r@%h:%p
+    ControlPersist 60
+    ServerAliveInterval 30
+EOF
+
+printf '\nTesting passwordless SSH (%s)...\n' "$alias_name"
+if ssh -o BatchMode=yes "$alias_name" "echo PAIR_OK" 2>/dev/null | grep -q "PAIR_OK"; then
+    printf '\033[32m✓ Paired successfully! You can now run: ssh %s\033[0m\n' "$alias_name"
+else
+    printf '\033[33m! Key copied, but test failed. Check sshd is running on %s.\033[0m\n' "$peer_label"
+    exit 1
+fi

@@ -1,0 +1,60 @@
+#!/usr/bin/env bash
+# ==============================================================================
+# music-sync — Two-way playlist sync between Ubuntu and Termux
+# ==============================================================================
+set -euo pipefail
+
+if [[ -n "${TERMUX_VERSION:-}" || -d "/data/data/com.termux" ]]; then
+    PEER_HOST="${MUSIC_LAPTOP_HOST:-laptop}"
+    PEER_LABEL="laptop"
+else
+    PEER_HOST="${MUSIC_PHONE_HOST:-phone}"
+    PEER_LABEL="phone"
+fi
+
+LOCAL_DIR="${MUSIC_PLAYLIST_DIR:-$HOME/Music/Playlists}/"
+REMOTE_DIR="~/Music/Playlists/"
+
+usage() {
+    cat <<EOF
+Usage: music-sync [sync|push|pull]
+
+  sync   Two-way newest-file sync with ${PEER_LABEL} (default)
+  push   Push local playlists -> ${PEER_LABEL}
+  pull   Pull ${PEER_LABEL} playlists -> local
+EOF
+}
+
+mkdir -p -- "$LOCAL_DIR"
+
+mode="${1:-sync}"
+case "$mode" in
+    -h|--help|help)
+        usage
+        exit 0
+        ;;
+    push|pull|sync)
+        if ! ssh -o BatchMode=yes -o ConnectTimeout=5 "$PEER_HOST" 'mkdir -p ~/Music/Playlists' 2>/dev/null; then
+            printf 'Cannot reach "%s". Run "music-pair" first or ensure sshd is running.\n' "$PEER_HOST" >&2
+            exit 1
+        fi
+        ;;
+    *)
+        printf 'Unknown mode: %s\n' "$mode" >&2
+        usage >&2
+        exit 1
+        ;;
+esac
+
+case "$mode" in
+    push)
+        rsync -av --update -- "$LOCAL_DIR" "${PEER_HOST}:${REMOTE_DIR}"
+        ;;
+    pull)
+        rsync -av --update -- "${PEER_HOST}:${REMOTE_DIR}" "$LOCAL_DIR"
+        ;;
+    sync)
+        rsync -av --update -- "$LOCAL_DIR" "${PEER_HOST}:${REMOTE_DIR}"
+        rsync -av --update -- "${PEER_HOST}:${REMOTE_DIR}" "$LOCAL_DIR"
+        ;;
+esac
