@@ -425,6 +425,7 @@ cli_daemon_ctl() {
                 ui_msg_err "$LAST_ERROR_MSG"
                 return 1
             fi
+            mpv_set_prop "mute" "false" "true" >/dev/null 2>&1 || true
             mpv_wait_ready_and_seek "${pos:-0}"
             player_print_status
             ;;
