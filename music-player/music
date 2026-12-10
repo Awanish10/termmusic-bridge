@@ -1,0 +1,640 @@
+#!/usr/bin/env bash
+# ==============================================================================
+# music — Lightweight Terminal YouTube Music Player
+# ==============================================================================
+
+set -u
+
+SCRIPT_PATH=$(readlink -f -- "${BASH_SOURCE[0]}")
+SCRIPT_DIR=$(dirname -- "$SCRIPT_PATH")
+
+# shellcheck source=config.sh
+source "${SCRIPT_DIR}/config.sh"
+# shellcheck source=lib/player.sh
+source "${SCRIPT_DIR}/lib/player.sh"
+# shellcheck source=lib/playlist.sh
+source "${SCRIPT_DIR}/lib/playlist.sh"
+# shellcheck source=lib/ui.sh
+source "${SCRIPT_DIR}/lib/ui.sh"
+
+CLEANUP_ON_EXIT=true
+
+on_exit() {
+    if [[ "$CLEANUP_ON_EXIT" == "true" ]]; then
+        cleanup_runtime
+    fi
+    if [[ -t 1 ]]; then
+        tput cnorm 2>/dev/null || true
+    fi
+    if [[ -t 0 ]]; then
+        stty echo 2>/dev/null || true
+    fi
+}
+
+on_interrupt() {
+    printf '\n%sPlayback stopped.%s\n' "${C_YELLOW:-}" "${C_RESET:-}" >&2
+    exit 130
+}
+
+trap on_exit EXIT
+trap on_interrupt INT TERM
+
+print_help() {
+    cat <<EOF
+${C_BOLD}${C_CYAN}${APP_NAME}${C_RESET} v${APP_VERSION} — Lightweight Terminal YouTube Music Player
+
+${C_BOLD}Usage:${C_RESET}
+  music                               Launch interactive terminal UI
+  music "<song name>"                 Search YouTube & play top match
+  music "<youtube_url>"               Play a YouTube video or playlist URL
+  music --playlist "<url>"            Play a YouTube playlist URL
+  music --file <playlist.txt>         Play a local playlist sequentially
+  music --shuffle <playlist.txt>      Shuffle and play a local playlist
+  music --daemon "<song/url>"         Start background playback and return
+  music --radio "<song/url>"          Play YouTube Auto-Radio Mix from song/URL
+  music --sleep <30m|off>             Set sleep timer with fade-out (with play or ctl)
+  music --save "<song/url>"           Download track as .opus to ~/Music/Offline
+  music ctl <cmd>                     Control daemon (status|pause|next|prev|stop|shuffle|mute|vol|sleep|save)
+  music handoff [phone|laptop]        Move live playback + position to other device
+  music --phone [args...]             Control TermMusic on your phone (SSH Host 'phone')
+  music --laptop [args...]            Control TermMusic on your laptop (SSH Host 'laptop')
+  music --help                        Show this help message
+  music --version                     Show version information
+
+${C_BOLD}Options:${C_RESET}
+  -p, --playlist <url>    Play a YouTube playlist URL
+  -f, --file <file>       Play a local .txt playlist (from CWD or ${PLAYLIST_DIR})
+  -s, --shuffle [file]    Shuffle playback (takes optional playlist file, or combines with -p/-f)
+  -r, --radio             Generate & play a YouTube Mix radio queue from song/URL
+  --sleep <duration>      Auto-stop with fade-out after duration (e.g. 30m, 1h, 45s)
+  --save                  Download song/URL to ${OFFLINE_DIR}
+  -d, --daemon            Keep playback running in background (no live UI)
+  --phone                 Run or control TermMusic remotely on phone
+  --laptop                Run or control TermMusic remotely on laptop
+  -h, --help              Display help
+  -v, --version           Display version
+
+${C_BOLD}Examples:${C_RESET}
+  music
+  music "Arijit Singh Kesariya"
+  music --playlist "https://www.youtube.com/playlist?list=PL..."
+  music --file favorites.txt
+  music --shuffle favorites.txt
+  music --playlist "https://www.youtube.com/playlist?list=PL..." --shuffle
+  music --daemon "Arijit Singh Kesariya"
+  music --radio "Arijit Singh Kesariya"
+  music --phone --radio "Lofi Hindi" --sleep 30m
+  music handoff phone
+  music ctl status
+
+${C_BOLD}Remote Control (--phone / --laptop):${C_RESET}
+  music --phone | --laptop               Open remote TermMusic UI over SSH
+  music --phone "Arijit Singh Kesariya"  Play song in background on remote device
+  music --laptop --file arijit_singh.txt --shuffle
+  music --phone status | --laptop status Show track, time, and volume
+  music --phone pause | next | prev      Playback controls
+  music --phone vol 70                   Set volume (0-130, +10, -10)
+  music --phone shuffle | mute | stop    Shuffle queue, mute, or stop
+
+${C_BOLD}Ubuntu <-> Phone Bridge Utilities:${C_RESET}
+  music-sync [sync|push|pull]            Sync ~/Music/Playlists/ with peer
+  drop <file...>                         Send files -> peer Downloads
+  grab <file> [dest]                     Pull peer Downloads -> local Downloads
+  pclip ["text"] | pclip pull            Push/pull clipboard with peer
+  phone-ctl status | ring-phone | notify-phone   Control Android phone from Ubuntu
+  ssh phone / ssh laptop                 Passwordless SSH between devices
+
+${C_BOLD}Live Player Controls:${C_RESET}
+  Space / p   Pause / Resume          n / b   Next / Previous track
+  + / -       Volume Up / Down        m       Mute / Unmute
+  s           Shuffle active queue    q       Quit / Return to menu
+
+${C_BOLD}Playlists Directory:${C_RESET}
+  ${PLAYLIST_DIR}
+EOF
+}
+
+wait_for_noninteractive_playback() {
+    local started=false
+    local ticks=0
+    while mpv_is_running; do
+        local idle
+        idle=$(mpv_get_prop "idle-active" 2>/dev/null || printf 'true')
+        if [[ "$idle" == "false" ]]; then
+            started=true
+        elif [[ "$started" == "true" ]] || (( ticks >= 20 )); then
+            break
+        fi
+        (( ticks++ ))
+        sleep 0.5
+    done
+}
+
+finish_cli_playback() {
+    if [[ "$MUSIC_DAEMON_MODE" == "true" ]]; then
+        player_print_status
+        return 0
+    fi
+    if [[ -t 0 && -t 1 ]]; then
+        ui_live_player "direct"
+    else
+        wait_for_noninteractive_playback
+    fi
+}
+
+cli_play_song_or_url() {
+    local query="$1"
+    if is_youtube_playlist_url "$query"; then
+        cli_play_youtube_playlist "$query" "false"
+        return $?
+    fi
+
+    if is_url "$query"; then
+        printf '%sPlaying URL:%s %s\n' "$C_CYAN" "$C_RESET" "$query"
+    else
+        printf '%sSearching & playing:%s %s\n' "$C_CYAN" "$C_RESET" "$query"
+    fi
+
+    if ! play_single_target "$query" "$query"; then
+        ui_msg_err "$LAST_ERROR_MSG"
+        return 1
+    fi
+
+    finish_cli_playback
+}
+
+cli_play_youtube_playlist() {
+    local url="$1"
+    local shuffle="${2:-false}"
+
+    printf '%sLoading YouTube playlist...%s\n' "$C_CYAN" "$C_RESET"
+    local raw_tracks
+    if ! raw_tracks=$(extract_youtube_playlist "$url"); then
+        ui_msg_err "$(get_last_error)"
+        return 1
+    fi
+
+    local -a queue_lines=()
+    local vid dur title count=0
+    while IFS=$'\t' read -r vid dur title; do
+        [[ -z "$vid" ]] && continue
+        queue_lines+=("https://www.youtube.com/watch?v=${vid}"$'\t'"${title:-$vid}")
+        (( count++ ))
+    done <<< "$raw_tracks"
+
+    if (( count == 0 )); then
+        ui_msg_err "Playlist contains no playable videos."
+        return 1
+    fi
+
+    ui_msg_ok "Found $count tracks."
+    local queue_blob
+    queue_blob=$(printf '%s\n' "${queue_lines[@]}")
+    if ! play_queue_from_stream "YouTube Playlist ($count tracks)" "$shuffle" 0 <<< "$queue_blob"; then
+        ui_msg_err "$(get_last_error)"
+        return 1
+    fi
+
+    finish_cli_playback
+}
+
+cli_play_local_file() {
+    local file_arg="$1"
+    local shuffle="${2:-false}"
+
+    local resolved
+    if ! resolved=$(resolve_playlist_path "$file_arg"); then
+        ui_msg_err "$(get_last_error)"
+        return 1
+    fi
+
+    local base
+    base=$(basename -- "$resolved")
+    if [[ "$shuffle" == "true" ]]; then
+        printf '%sShuffling & playing:%s %s\n' "$C_CYAN" "$C_RESET" "$base"
+    else
+        printf '%sPlaying playlist:%s %s\n' "$C_CYAN" "$C_RESET" "$base"
+    fi
+
+    if ! play_local_playlist_file "$resolved" "$shuffle" 0; then
+        return 1
+    fi
+
+    finish_cli_playback
+}
+
+cli_play_radio() {
+    local seed="$1"
+    local shuffle="${2:-false}"
+
+    printf '%sBuilding YouTube Radio mix for:%s %s\n' "$C_CYAN" "$C_RESET" "$seed"
+    local raw_tracks
+    if ! raw_tracks=$(extract_youtube_radio "$seed" 25); then
+        ui_msg_err "$(get_last_error)"
+        return 1
+    fi
+
+    local -a queue_lines=()
+    local vid dur title count=0
+    while IFS=$'\t' read -r vid dur title; do
+        [[ -z "$vid" ]] && continue
+        queue_lines+=("https://www.youtube.com/watch?v=${vid}"$'\t'"${title:-$vid}")
+        (( count++ ))
+    done <<< "$raw_tracks"
+
+    if (( count == 0 )); then
+        ui_msg_err "Could not build radio mix."
+        return 1
+    fi
+
+    ui_msg_ok "Radio queue ready ($count tracks)."
+    local queue_blob
+    queue_blob=$(printf '%s\n' "${queue_lines[@]}")
+    if ! play_queue_from_stream "Radio: $seed ($count tracks)" "$shuffle" 0 <<< "$queue_blob"; then
+        ui_msg_err "$(get_last_error)"
+        return 1
+    fi
+
+    finish_cli_playback
+}
+
+cli_handoff() {
+    local target="${1:-}"
+    if [[ -z "$target" ]]; then
+        if [[ -n "${TERMUX_VERSION:-}" || -d "/data/data/com.termux" ]]; then
+            target="laptop"
+        else
+            target="phone"
+        fi
+    fi
+
+    configure_runtime_paths "daemon"
+    CLEANUP_ON_EXIT=false
+    check_dependencies || return 1
+
+    local state_blob
+    if ! state_blob=$(mpv_export_handoff_state); then
+        ui_msg_err "$LAST_ERROR_MSG"
+        return 1
+    fi
+
+    local remote_host env_prefix
+    if [[ "$target" == "laptop" ]]; then
+        remote_host="${MUSIC_LAPTOP_HOST:-laptop}"
+        env_prefix='PATH="$HOME/bin:$HOME/.local/bin:$PATH" XDG_RUNTIME_DIR="/run/user/$(id -u)"'
+    elif [[ "$target" == "phone" ]]; then
+        remote_host="${MUSIC_PHONE_HOST:-phone}"
+        env_prefix='PATH="$HOME/bin:$HOME/.local/bin:$PATH"'
+    else
+        ui_msg_err "Unknown handoff target: $target (use 'phone' or 'laptop')."
+        return 1
+    fi
+
+    printf '%sHanding off playback to %s...%s\n' "$C_CYAN" "$target" "$C_RESET"
+    if printf '%s\n' "$state_blob" | ssh "$remote_host" "${env_prefix} music ctl _handoff_load"; then
+        CLEANUP_ON_EXIT=true
+        player_stop >/dev/null 2>&1 || true
+        ui_msg_ok "Handed off to $target."
+        return 0
+    fi
+    ui_msg_err "Failed to hand off playback to $target."
+    return 1
+}
+
+cli_daemon_ctl() {
+    local action="${1:-status}"
+    local arg="${2:-}"
+    configure_runtime_paths "daemon"
+    CLEANUP_ON_EXIT=false
+    check_dependencies || return 1
+
+    case "$action" in
+        status)
+            player_print_status
+            ;;
+        pause|toggle)
+            if player_toggle_pause; then
+                player_print_status
+            else
+                ui_msg_err "$LAST_ERROR_MSG"
+                return 1
+            fi
+            ;;
+        next)
+            if player_next; then
+                sleep 0.3
+                player_print_status
+            else
+                ui_msg_err "$LAST_ERROR_MSG"
+                return 1
+            fi
+            ;;
+        prev)
+            if player_prev; then
+                sleep 0.3
+                player_print_status
+            else
+                ui_msg_err "$LAST_ERROR_MSG"
+                return 1
+            fi
+            ;;
+        shuffle)
+            if player_shuffle_active_queue; then
+                ui_msg_ok "Shuffled active queue."
+            else
+                ui_msg_err "$LAST_ERROR_MSG"
+                return 1
+            fi
+            ;;
+        mute)
+            if player_toggle_mute; then
+                player_print_status
+            else
+                ui_msg_err "$LAST_ERROR_MSG"
+                return 1
+            fi
+            ;;
+        vol|volume)
+            if [[ -z "$arg" ]]; then
+                ui_msg_err "Usage: music ctl vol <0-130|+10|-10>"
+                return 1
+            fi
+            local ok=false
+            if [[ "$arg" == +* || "$arg" == -* ]]; then
+                player_adjust_volume "$arg" && ok=true
+            else
+                player_set_volume "$arg" && ok=true
+            fi
+            if [[ "$ok" == "true" ]]; then
+                player_print_status
+            else
+                ui_msg_err "$LAST_ERROR_MSG"
+                return 1
+            fi
+            ;;
+        sleep)
+            if [[ -z "$arg" ]]; then
+                ui_msg_err "Usage: music ctl sleep <30m|1h|off>"
+                return 1
+            fi
+            if sleep_timer_start "$arg"; then
+                if [[ "${arg,,}" == "off" || "${arg,,}" == "cancel" || "$arg" == "0" ]]; then
+                    ui_msg_ok "Sleep timer cancelled."
+                else
+                    ui_msg_ok "Sleep timer set for $arg."
+                fi
+            else
+                ui_msg_err "$LAST_ERROR_MSG"
+                return 1
+            fi
+            ;;
+        save)
+            local cur_path
+            cur_path=$(mpv_get_prop "path" 2>/dev/null || true)
+            if [[ -z "$cur_path" ]]; then
+                ui_msg_err "Nothing is currently playing to save."
+                return 1
+            fi
+            cur_path="${cur_path#ytdl://ytsearch1:}"
+            printf '%sSaving offline:%s %s\n' "$C_CYAN" "$C_RESET" "$cur_path"
+            save_offline_track "$cur_path" && ui_msg_ok "Saved to $OFFLINE_DIR"
+            ;;
+        _handoff_load)
+            local tag vol pos ppos source_name=""
+            local -a lines=()
+            IFS=$'\t' read -r tag vol pos ppos source_name || { ui_msg_err "Missing handoff header."; return 1; }
+            [[ "$tag" == "META" ]] || { ui_msg_err "Invalid handoff payload."; return 1; }
+            local line
+            while IFS= read -r line; do
+                [[ -n "$line" ]] && lines+=("$line")
+            done
+            (( ${#lines[@]} > 0 )) || { ui_msg_err "Empty handoff queue."; return 1; }
+            [[ "$vol" =~ ^[0-9]+$ ]] && CURRENT_VOLUME="$vol"
+            local blob
+            blob=$(printf '%s\n' "${lines[@]}")
+            if ! play_queue_from_stream "${source_name:-Handoff}" "false" "${ppos:-0}" <<< "$blob"; then
+                ui_msg_err "$LAST_ERROR_MSG"
+                return 1
+            fi
+            mpv_wait_ready_and_seek "${pos:-0}"
+            player_print_status
+            ;;
+        stop)
+            CLEANUP_ON_EXIT=true
+            player_stop
+            ui_msg_ok "Stopped background player."
+            ;;
+        *)
+            ui_msg_err "Unknown ctl command: $action"
+            printf 'Valid ctl commands: status, pause, next, prev, stop, shuffle, mute, vol, sleep, save\n' >&2
+            return 1
+            ;;
+    esac
+}
+
+cli_remote_bridge() {
+    local target="$1"
+    shift
+    local remote_host env_prefix
+    if [[ "$target" == "laptop" ]]; then
+        remote_host="${MUSIC_LAPTOP_HOST:-laptop}"
+        env_prefix='PATH="$HOME/bin:$HOME/.local/bin:$PATH" XDG_RUNTIME_DIR="/run/user/$(id -u)"'
+    else
+        remote_host="${MUSIC_PHONE_HOST:-phone}"
+        env_prefix='PATH="$HOME/bin:$HOME/.local/bin:$PATH"'
+    fi
+
+    if (( $# == 0 )); then
+        exec ssh -t "$remote_host" "${env_prefix} music"
+    fi
+
+    local first="$1"
+    local quoted_args=""
+    local a
+    case "$first" in
+        status|pause|toggle|next|prev|stop|shuffle|mute|vol|volume|sleep|save)
+            for a in "$@"; do
+                quoted_args+=" $(printf '%q' "$a")"
+            done
+            ssh "$remote_host" "${env_prefix} music ctl${quoted_args}"
+            return $?
+            ;;
+        *)
+            for a in "$@"; do
+                quoted_args+=" $(printf '%q' "$a")"
+            done
+            ssh "$remote_host" "${env_prefix} music --daemon${quoted_args}"
+            return $?
+            ;;
+    esac
+}
+
+main() {
+    if (( $# == 0 )); then
+        check_dependencies || exit 1
+        init_directories || exit 1
+        ui_main_menu
+        exit 0
+    fi
+
+    if [[ "${1:-}" == "--phone" ]]; then
+        shift
+        cli_remote_bridge "phone" "$@"
+        exit $?
+    fi
+
+    if [[ "${1:-}" == "--laptop" ]]; then
+        shift
+        cli_remote_bridge "laptop" "$@"
+        exit $?
+    fi
+
+    if [[ "${1:-}" == "ctl" ]]; then
+        shift
+        cli_daemon_ctl "$@"
+        exit $?
+    fi
+
+    if [[ "${1:-}" == "handoff" ]]; then
+        shift
+        cli_handoff "${1:-}"
+        exit $?
+    fi
+
+    local playlist_url=""
+    local file_arg=""
+    local shuffle_flag=false
+    local daemon_flag=false
+    local radio_flag=false
+    local save_flag=false
+    local sleep_spec=""
+    local -a positional=()
+
+    while (( $# > 0 )); do
+        case "$1" in
+            -h|--help)
+                print_help
+                exit 0
+                ;;
+            -v|--version)
+                printf '%s v%s\n' "$APP_NAME" "$APP_VERSION"
+                exit 0
+                ;;
+            -d|--daemon)
+                daemon_flag=true
+                shift
+                ;;
+            -r|--radio)
+                radio_flag=true
+                shift
+                ;;
+            --save)
+                save_flag=true
+                shift
+                ;;
+            --sleep)
+                if (( $# < 2 )) || [[ -z "${2:-}" ]]; then
+                    ui_msg_err "Option --sleep requires a duration (e.g. 30m, 1h)."
+                    exit 1
+                fi
+                sleep_spec="$2"
+                shift 2
+                ;;
+            -p|--playlist)
+                if (( $# < 2 )) || [[ -z "${2:-}" ]]; then
+                    ui_msg_err "Option $1 requires a YouTube playlist URL."
+                    exit 1
+                fi
+                playlist_url="$2"
+                shift 2
+                ;;
+            -f|--file)
+                if (( $# < 2 )) || [[ -z "${2:-}" ]]; then
+                    ui_msg_err "Option $1 requires a playlist filename."
+                    exit 1
+                fi
+                file_arg="$2"
+                shift 2
+                ;;
+            -s|--shuffle)
+                shuffle_flag=true
+                # Support both `music --shuffle favorites.txt` and `music --playlist URL --shuffle`
+                if (( $# >= 2 )) && [[ "${2:-}" != -* ]] && [[ -z "$file_arg" && -z "$playlist_url" ]]; then
+                    file_arg="$2"
+                    shift 2
+                else
+                    shift
+                fi
+                ;;
+            --)
+                shift
+                while (( $# > 0 )); do
+                    positional+=("$1")
+                    shift
+                done
+                ;;
+            -*)
+                ui_msg_err "Unknown option: $1"
+                printf 'Run "music --help" for usage.\n' >&2
+                exit 1
+                ;;
+            *)
+                positional+=("$1")
+                shift
+                ;;
+        esac
+    done
+
+    if [[ "$daemon_flag" == "true" ]]; then
+        configure_runtime_paths "daemon"
+        CLEANUP_ON_EXIT=false
+    fi
+
+    check_dependencies || exit 1
+    init_directories || exit 1
+
+    if [[ "$save_flag" == "true" ]]; then
+        if (( ${#positional[@]} == 0 )); then
+            ui_msg_err "Missing song name or URL for --save."
+            exit 1
+        fi
+        printf '%sSaving offline:%s %s\n' "$C_CYAN" "$C_RESET" "${positional[*]}"
+        save_offline_track "${positional[*]}" && ui_msg_ok "Saved to $OFFLINE_DIR"
+        exit $?
+    fi
+
+    if [[ -n "$sleep_spec" && -z "$playlist_url" && -z "$file_arg" && ${#positional[@]} -eq 0 ]]; then
+        cli_daemon_ctl sleep "$sleep_spec"
+        exit $?
+    fi
+
+    local rc=0
+    if [[ -n "$playlist_url" ]]; then
+        cli_play_youtube_playlist "$playlist_url" "$shuffle_flag" || rc=$?
+    elif [[ -n "$file_arg" ]]; then
+        cli_play_local_file "$file_arg" "$shuffle_flag" || rc=$?
+    elif (( ${#positional[@]} > 0 )); then
+        if [[ "$radio_flag" == "true" ]]; then
+            cli_play_radio "${positional[*]}" "$shuffle_flag" || rc=$?
+        elif [[ "$shuffle_flag" == "true" && ${#positional[@]} -eq 1 ]]; then
+            cli_play_local_file "${positional[0]}" "true" || rc=$?
+        else
+            cli_play_song_or_url "${positional[*]}" || rc=$?
+        fi
+    else
+        ui_msg_err "Missing target for --shuffle."
+        printf 'Example: music --shuffle favorites.txt\n' >&2
+        exit 1
+    fi
+
+    if (( rc == 0 )) && [[ -n "$sleep_spec" && "$daemon_flag" == "true" ]]; then
+        if sleep_timer_start "$sleep_spec"; then
+            ui_msg_ok "Sleep timer set for $sleep_spec."
+        else
+            ui_msg_warn "$LAST_ERROR_MSG"
+        fi
+    fi
+    exit $rc
+}
+
+main "$@"

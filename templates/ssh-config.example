@@ -1,0 +1,28 @@
+# ==============================================================================
+# SSH Config Example — Replace placeholders with your own device values.
+# NEVER commit your real IP addresses, usernames, or private keys to Git!
+# ==============================================================================
+
+# --- On Ubuntu Laptop (~/.ssh/config) ---
+Host phone
+    HostName <PHONE_IP_OR_TAILSCALE_IP>
+    Port 8022
+    User <TERMUX_USERNAME>
+    IdentityFile ~/.ssh/id_ed25519
+    IdentitiesOnly yes
+    ControlMaster auto
+    ControlPath ~/.ssh/cm-%r@%h:%p
+    ControlPersist 60
+    ServerAliveInterval 30
+
+# --- On Android Termux (~/.ssh/config) ---
+Host laptop
+    HostName <LAPTOP_IP_OR_TAILSCALE_IP>
+    Port 22
+    User <LAPTOP_USERNAME>
+    IdentityFile ~/.ssh/id_ed25519
+    IdentitiesOnly yes
+    ControlMaster auto
+    ControlPath ~/.ssh/cm-%r@%h:%p
+    ControlPersist 60
+    ServerAliveInterval 30

@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+# ==============================================================================
+# music-sync — Sync TermMusic playlists between Termux (phone) and Ubuntu (laptop)
+# ==============================================================================
+set -euo pipefail
+
+LOCAL_DIR="${MUSIC_PLAYLIST_DIR:-$HOME/Music/Playlists}/"
+LAPTOP_HOST="${MUSIC_LAPTOP_HOST:-laptop}"
+REMOTE_DIR="~/Music/Playlists/"
+
+usage() {
+    cat <<USAGE
+Usage: music-sync [push|pull|sync]
+
+  sync   Two-way newest-file sync between phone and laptop (default)
+  push   Push phone playlists -> laptop
+  pull   Pull laptop playlists -> phone
+USAGE
+}
+
+mkdir -p -- "$LOCAL_DIR"
+ssh "$LAPTOP_HOST" 'mkdir -p ~/Music/Playlists'
+
+mode="${1:-sync}"
+case "$mode" in
+    -h|--help|help)
+        usage
+        exit 0
+        ;;
+    push)
+        rsync -av --update -- "$LOCAL_DIR" "${LAPTOP_HOST}:${REMOTE_DIR}"
+        ;;
+    pull)
+        rsync -av --update -- "${LAPTOP_HOST}:${REMOTE_DIR}" "$LOCAL_DIR"
+        ;;
+    sync)
+        rsync -av --update -- "$LOCAL_DIR" "${LAPTOP_HOST}:${REMOTE_DIR}"
+        rsync -av --update -- "${LAPTOP_HOST}:${REMOTE_DIR}" "$LOCAL_DIR"
+        ;;
+    *)
+        printf 'Unknown mode: %s\n' "$mode" >&2
+        usage >&2
+        exit 1
+        ;;
+esac

@@ -1,0 +1,125 @@
+#!/usr/bin/env bash
+# ==============================================================================
+# phone-ctl — Control Android phone from Ubuntu via Termux:API over SSH
+# Symlinks: ring-phone -> phone-ctl, notify-phone -> phone-ctl
+# ==============================================================================
+set -euo pipefail
+
+PHONE_HOST="${MUSIC_PHONE_HOST:-phone}"
+
+usage() {
+    cat <<EOF
+Usage:
+  phone-ctl status                  Show phone battery, charging, and network info
+  phone-ctl notify [title] <msg>    Send an Android notification (or: notify-phone <msg>)
+  phone-ctl ring [seconds]          Ring & vibrate phone to find it (or: ring-phone [sec])
+  phone-ctl torch <on|off>          Toggle phone flashlight
+  phone-ctl say "<text>"            Speak text aloud on phone speaker
+EOF
+}
+
+cmd_name=$(basename -- "$0")
+action=""
+case "$cmd_name" in
+    ring-phone)
+        action="ring"
+        ;;
+    notify-phone)
+        action="notify"
+        ;;
+    *)
+        action="${1:-status}"
+        (( $# > 0 )) && shift
+        ;;
+esac
+
+case "$action" in
+    -h|--help|help)
+        usage
+        exit 0
+        ;;
+    status)
+        ssh "$PHONE_HOST" 'bash -s' <<'REMOTE'
+set -euo pipefail
+bat=$(timeout 3 termux-battery-status 2>/dev/null || printf '{}')
+pct=$(printf '%s\n' "$bat" | jq -r '.percentage // "?"')
+st=$(printf '%s\n' "$bat" | jq -r '.status // "unknown"')
+plug=$(printf '%s\n' "$bat" | jq -r '.plugged // "unknown"')
+temp=$(printf '%s\n' "$bat" | jq -r '.temperature // "?"')
+wifi=$(timeout 3 termux-wifi-connectioninfo 2>/dev/null || printf '{}')
+w_state=$(printf '%s\n' "$wifi" | jq -r '.supplicant_state // "unknown"')
+w_ip=$(printf '%s\n' "$wifi" | jq -r '.ip // "0.0.0.0"')
+ts_ip=$(ip -4 addr show 2>/dev/null | awk '/inet 100\./{print $2}' | head -n1 || true)
+printf 'Battery : %s%% (%s, %s, %s°C)\n' "$pct" "$st" "$plug" "$temp"
+printf 'Wi-Fi   : %s (IP: %s)\n' "$w_state" "$w_ip"
+printf 'Tailscale: %s\n' "${ts_ip:-n/a}"
+REMOTE
+        ;;
+    notify)
+        if (( $# == 0 )); then
+            printf 'Usage: notify-phone [title] <message>\n' >&2
+            exit 1
+        elif (( $# == 1 )); then
+            title="Laptop"
+            body="$1"
+        else
+            title="$1"
+            shift
+            body="$*"
+        fi
+        ssh "$PHONE_HOST" "termux-notification --title $(printf '%q' "$title") --content $(printf '%q' "$body")"
+        printf 'Notification sent: [%s] %s\n' "$title" "$body"
+        ;;
+    ring)
+        secs="${1:-5}"
+        if [[ ! "$secs" =~ ^[0-9]+$ ]] || (( secs < 1 || secs > 30 )); then
+            printf 'Seconds must be between 1 and 30.\n' >&2
+            exit 1
+        fi
+        ssh "$PHONE_HOST" "secs=$secs bash -s" <<'REMOTE'
+set -euo pipefail
+vols=$(timeout 3 termux-volume 2>/dev/null || printf '[]')
+orig_vol=$(printf '%s\n' "$vols" | jq -r '[.[] | select(.stream=="music")][0].volume // 8')
+max_vol=$(printf '%s\n' "$vols" | jq -r '[.[] | select(.stream=="music")][0].max_volume // 15')
+restore_vol() {
+    termux-volume music "$orig_vol" >/dev/null 2>&1 || true
+    rm -f -- "$TMPDIR/ring-alert.wav"
+}
+trap restore_vol EXIT
+
+termux-volume music "$max_vol" >/dev/null 2>&1 || true
+termux-notification --id find-my-phone --title "Find My Phone" --content "Ringing from Ubuntu laptop..." >/dev/null 2>&1 || true
+ffmpeg -y -f lavfi -i "sine=frequency=880:duration=0.35" -f lavfi -i "sine=frequency=0:duration=0.15" -filter_complex "[0:a][1:a]concat=n=2:v=0:a=1" "$TMPDIR/ring-alert.wav" >/dev/null 2>&1 || true
+for (( i=0; i<secs; i++ )); do
+    termux-vibrate -d 350 >/dev/null 2>&1 &
+    if [[ -f "$TMPDIR/ring-alert.wav" ]]; then
+        mpv --no-video --really-quiet --volume=100 "$TMPDIR/ring-alert.wav" >/dev/null 2>&1 || true
+    else
+        sleep 1
+    fi
+done
+REMOTE
+        printf 'Rang phone for %ss.\n' "$secs"
+        ;;
+    torch)
+        mode="${1:-}"
+        if [[ "$mode" != "on" && "$mode" != "off" ]]; then
+            printf 'Usage: phone-ctl torch <on|off>\n' >&2
+            exit 1
+        fi
+        ssh "$PHONE_HOST" "termux-torch $mode"
+        printf 'Phone torch: %s\n' "$mode"
+        ;;
+    say)
+        if (( $# == 0 )); then
+            printf 'Usage: phone-ctl say "<text>"\n' >&2
+            exit 1
+        fi
+        ssh "$PHONE_HOST" "termux-tts-speak $(printf '%q' "$*")"
+        ;;
+    *)
+        printf 'Unknown action: %s\n' "$action" >&2
+        usage >&2
+        exit 1
+        ;;
+esac

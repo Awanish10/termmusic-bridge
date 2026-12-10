@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# ==============================================================================
+# grab — Pull files from phone Downloads (or remote path) to Ubuntu ~/Downloads
+# ==============================================================================
+set -euo pipefail
+
+PHONE_HOST="${MUSIC_PHONE_HOST:-phone}"
+PHONE_DL_DIR="${PHONE_DROP_DIR:-~/storage/downloads}"
+LOCAL_DEST="${HOME}/Downloads/"
+
+if (( $# == 0 )) || [[ "${1:-}" == "-h" || "${1:-}" == "--help" ]]; then
+    cat <<EOF
+Usage: grab <filename_or_remote_path> [local_destination]
+
+Pulls a file from ${PHONE_HOST}:${PHONE_DL_DIR}/ into ${LOCAL_DEST}
+(or specify a full remote path starting with ~/ or /).
+EOF
+    exit 0
+fi
+
+src="$1"
+dest="${2:-$LOCAL_DEST}"
+mkdir -p -- "$LOCAL_DEST"
+
+if [[ "$src" == /* || "$src" == "~/"* ]]; then
+    remote_path="$src"
+else
+    remote_path="${PHONE_DL_DIR}/${src}"
+fi
+
+rsync -av --progress -- "${PHONE_HOST}:${remote_path}" "$dest"

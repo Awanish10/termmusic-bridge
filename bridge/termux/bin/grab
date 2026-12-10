@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# ==============================================================================
+# grab — Pull files from Ubuntu ~/Downloads to Termux ~/storage/downloads
+# ==============================================================================
+set -euo pipefail
+
+LAPTOP_HOST="${MUSIC_LAPTOP_HOST:-laptop}"
+LAPTOP_DL_DIR="${LAPTOP_DROP_DIR:-~/Downloads}"
+LOCAL_DEST="${HOME}/storage/downloads/"
+
+if (( $# == 0 )) || [[ "${1:-}" == "-h" || "${1:-}" == "--help" ]]; then
+    cat <<USAGE
+Usage: grab <filename_or_remote_path> [local_destination]
+
+Pulls a file from ${LAPTOP_HOST}:${LAPTOP_DL_DIR}/ into ${LOCAL_DEST}
+(or specify a full remote path starting with ~/ or /).
+USAGE
+    exit 0
+fi
+
+src="$1"
+dest="${2:-$LOCAL_DEST}"
+mkdir -p -- "$LOCAL_DEST"
+
+if [[ "$src" == /* || "$src" == "~/"* ]]; then
+    remote_path="$src"
+else
+    remote_path="${LAPTOP_DL_DIR}/${src}"
+fi
+
+rsync -av --progress -- "${LAPTOP_HOST}:${remote_path}" "$dest"
