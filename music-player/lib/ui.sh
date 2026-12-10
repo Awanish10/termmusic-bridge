@@ -1071,10 +1071,11 @@ ui_main_menu() {
         printf '  %s11.%s Volume Control\n' "$C_CYAN" "$C_RESET"
         printf '  %s12.%s Exit\n\n' "$C_RED" "$C_RESET"
 
-        printf '  %sQuick:%s %s[p]%s Pause/Resume  %s[s]%s Stop  %s[n]%s Next  %s[b]%s Prev  %s[+/-]%s Vol  %s[l]%s Live Player  %s[r]%s Refresh' \
+        printf '  %sQuick:%s %s[p]%s Pause/Resume  %s[s]%s Stop  %s[n]%s Next  %s[b]%s Prev  %s[+/-]%s Vol  %s[l]%s Live  %s[h]%s Handoff  %s[r]%s Refresh' \
             "$C_GRAY" "$C_RESET" \
             "$C_CYAN" "$C_RESET" "$C_CYAN" "$C_RESET" "$C_CYAN" "$C_RESET" \
-            "$C_CYAN" "$C_RESET" "$C_CYAN" "$C_RESET" "$C_CYAN" "$C_RESET" "$C_CYAN" "$C_RESET"
+            "$C_CYAN" "$C_RESET" "$C_CYAN" "$C_RESET" "$C_CYAN" "$C_RESET" \
+            "$C_MAGENTA" "$C_RESET" "$C_CYAN" "$C_RESET"
         if [[ "${MUSIC_DAEMON_MODE:-false}" == "true" ]]; then
             printf '  %s[d]%s Detach' "$C_YELLOW" "$C_RESET"
         fi
@@ -1154,6 +1155,18 @@ ui_main_menu() {
                 ;;
             l|L|live)
                 ui_live_player "menu"
+                ;;
+            h|H|handoff)
+                local peer="phone"
+                if [[ -n "${TERMUX_VERSION:-}" || -d "/data/data/com.termux" ]]; then
+                    peer="laptop"
+                fi
+                printf '%sHanding off playback to %s...%s\n' "$C_CYAN" "$peer" "$C_RESET"
+                if handoff_current_playback "$peer"; then
+                    set_flash ok "Handed off playback to $peer."
+                else
+                    set_flash err "$LAST_ERROR_MSG"
+                fi
                 ;;
             ""|r|R|refresh)
                 continue

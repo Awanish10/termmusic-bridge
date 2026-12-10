@@ -19,9 +19,10 @@ A lightweight, pure-Bash terminal YouTube Music player (**TermMusic**) paired wi
 - **Control Laptop from Phone**: `music --laptop "Kesariya"`, `music --laptop live`, `music --laptop pause`, `music --laptop stop`
 - **Spotify-Connect-Style Audio Handoff**:
   ```zsh
-  music handoff phone    # Moves current song, queue, volume & timestamp from Laptop -> Phone
-  music handoff laptop   # Moves current playback from Phone -> Laptop
-  music --phone live     # Open phone Live Player UI over SSH ('q' to minimize/detach)
+  music handoff phone          # Moves current song (daemon or active UI session) -> Phone
+  music handoff phone --ui     # Handoff & immediately open Phone Menu UI over SSH
+  music handoff laptop --live  # Handoff & immediately open Laptop Live Player UI
+  music --phone live           # Open phone Live Player UI over SSH ('q' to minimize/detach)
   ```
 
 ### 3. Bridge Utilities (`~/bin/`)

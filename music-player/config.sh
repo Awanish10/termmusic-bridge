@@ -14,15 +14,18 @@ CACHE_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/music-player"
 RUNTIME_BASE="${XDG_RUNTIME_DIR:-${TMPDIR:-/tmp}}"
 MUSIC_DAEMON_MODE="${MUSIC_DAEMON_MODE:-false}"
 
-# Configure runtime directory and IPC paths ("session" or "daemon")
+# Configure runtime directory and IPC paths ("session", "daemon", or explicit dir)
 configure_runtime_paths() {
     local mode="${1:-session}"
     if [[ "$mode" == "daemon" ]]; then
         MUSIC_DAEMON_MODE="true"
         RUNTIME_DIR="${RUNTIME_BASE}/music-player-daemon"
-    else
+    elif [[ "$mode" == "session" ]]; then
         MUSIC_DAEMON_MODE="false"
         RUNTIME_DIR="${RUNTIME_BASE}/music-player-$$"
+    else
+        MUSIC_DAEMON_MODE="false"
+        RUNTIME_DIR="$mode"
     fi
     MPV_SOCKET="${RUNTIME_DIR}/mpv.sock"
     MPV_PID_FILE="${RUNTIME_DIR}/mpv.pid"

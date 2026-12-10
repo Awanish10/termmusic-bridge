@@ -681,6 +681,67 @@ mpv_export_handoff_state() {
     return 0
 }
 
+find_active_playback_runtime() {
+    configure_runtime_paths "daemon"
+    if mpv_is_running; then
+        local idle
+        idle=$(mpv_get_prop "idle-active" 2>/dev/null || printf 'true')
+        if [[ "$idle" == "false" ]]; then
+            return 0
+        fi
+    fi
+
+    local dir idle
+    while IFS= read -r dir; do
+        [[ -d "$dir" ]] || continue
+        [[ "$dir" == "${RUNTIME_BASE}/music-player-daemon" ]] && continue
+        configure_runtime_paths "$dir"
+        if mpv_is_running; then
+            idle=$(mpv_get_prop "idle-active" 2>/dev/null || printf 'true')
+            if [[ "$idle" == "false" ]]; then
+                return 0
+            fi
+        fi
+    done < <(ls -dt "${RUNTIME_BASE}"/music-player-* 2>/dev/null || true)
+
+    return 1
+}
+
+handoff_current_playback() {
+    local target="${1:-}"
+    if [[ -z "$target" ]]; then
+        if [[ -n "${TERMUX_VERSION:-}" || -d "/data/data/com.termux" ]]; then
+            target="laptop"
+        else
+            target="phone"
+        fi
+    fi
+
+    local state_blob
+    if ! state_blob=$(mpv_export_handoff_state); then
+        return 1
+    fi
+
+    local remote_host env_prefix
+    if [[ "$target" == "laptop" ]]; then
+        remote_host="${MUSIC_LAPTOP_HOST:-laptop}"
+        env_prefix='PATH="$HOME/bin:$HOME/.local/bin:$PATH" XDG_RUNTIME_DIR="/run/user/$(id -u)"'
+    elif [[ "$target" == "phone" ]]; then
+        remote_host="${MUSIC_PHONE_HOST:-phone}"
+        env_prefix='PATH="$HOME/bin:$HOME/.local/bin:$PATH"'
+    else
+        LAST_ERROR_MSG="Unknown handoff target: $target (use 'phone' or 'laptop')."
+        return 1
+    fi
+
+    if printf '%s\n' "$state_blob" | ssh "$remote_host" "${env_prefix} music ctl _handoff_load"; then
+        player_stop >/dev/null 2>&1 || true
+        return 0
+    fi
+    LAST_ERROR_MSG="Failed to hand off playback to $target."
+    return 1
+}
+
 # Outputs lines of: video_id<TAB>duration<TAB>title
 extract_youtube_playlist() {
     local url="$1"
@@ -980,6 +1041,67 @@ mpv_export_handoff_state() {
     fi
     printf '%s\t%s\n' "$path" "$title"
     return 0
+}
+
+find_active_playback_runtime() {
+    configure_runtime_paths "daemon"
+    if mpv_is_running; then
+        local idle
+        idle=$(mpv_get_prop "idle-active" 2>/dev/null || printf 'true')
+        if [[ "$idle" == "false" ]]; then
+            return 0
+        fi
+    fi
+
+    local dir idle
+    while IFS= read -r dir; do
+        [[ -d "$dir" ]] || continue
+        [[ "$dir" == "${RUNTIME_BASE}/music-player-daemon" ]] && continue
+        configure_runtime_paths "$dir"
+        if mpv_is_running; then
+            idle=$(mpv_get_prop "idle-active" 2>/dev/null || printf 'true')
+            if [[ "$idle" == "false" ]]; then
+                return 0
+            fi
+        fi
+    done < <(ls -dt "${RUNTIME_BASE}"/music-player-* 2>/dev/null || true)
+
+    return 1
+}
+
+handoff_current_playback() {
+    local target="${1:-}"
+    if [[ -z "$target" ]]; then
+        if [[ -n "${TERMUX_VERSION:-}" || -d "/data/data/com.termux" ]]; then
+            target="laptop"
+        else
+            target="phone"
+        fi
+    fi
+
+    local state_blob
+    if ! state_blob=$(mpv_export_handoff_state); then
+        return 1
+    fi
+
+    local remote_host env_prefix
+    if [[ "$target" == "laptop" ]]; then
+        remote_host="${MUSIC_LAPTOP_HOST:-laptop}"
+        env_prefix='PATH="$HOME/bin:$HOME/.local/bin:$PATH" XDG_RUNTIME_DIR="/run/user/$(id -u)"'
+    elif [[ "$target" == "phone" ]]; then
+        remote_host="${MUSIC_PHONE_HOST:-phone}"
+        env_prefix='PATH="$HOME/bin:$HOME/.local/bin:$PATH"'
+    else
+        LAST_ERROR_MSG="Unknown handoff target: $target (use 'phone' or 'laptop')."
+        return 1
+    fi
+
+    if printf '%s\n' "$state_blob" | ssh "$remote_host" "${env_prefix} music ctl _handoff_load"; then
+        player_stop >/dev/null 2>&1 || true
+        return 0
+    fi
+    LAST_ERROR_MSG="Failed to hand off playback to $target."
+    return 1
 }
 
 # ------------------------------------------------------------------------------

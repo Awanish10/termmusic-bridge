@@ -168,7 +168,9 @@ music --phone "Kesariya"
 music --phone live                       # Open phone Live Player UI ('q' to detach)
 music --phone                            # Open phone Menu UI ('d' to detach)
 music --phone status | pause | next | vol +10 | stop
-music handoff phone
+music handoff phone                      # Works from daemon OR active Menu UI session
+music handoff phone --ui                 # Handoff + open Phone Menu UI over SSH
+music handoff phone --live               # Handoff + open Phone Live Player UI
 
 # From Termux -> Laptop
 music --laptop "Kesariya"
@@ -176,6 +178,7 @@ music --laptop live                      # Open laptop Live Player UI ('q' to de
 music --laptop                           # Open laptop Menu UI ('d' to detach)
 music --laptop status | pause | next | vol 60 | stop
 music handoff laptop
+music handoff laptop --ui                # Handoff + open Laptop Menu UI over SSH
 ```
 
 ### Sync, File Transfer, Clipboard & Phone Control
