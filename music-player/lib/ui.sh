@@ -234,18 +234,14 @@ ui_live_player() {
 
         printf '\033[K\n'
         ui_hr
-        if [[ "$mode" == "direct" ]]; then
-            printf '  %s[Space/p]%s Pause  %s[n]%s Next  %s[b]%s Prev  %s[+/-]%s Vol  %s[m]%s Mute  %s[s]%s Shuffle  %s[q]%s Quit\033[K\n' \
-                "$C_CYAN" "$C_RESET" "$C_CYAN" "$C_RESET" "$C_CYAN" "$C_RESET" \
-                "$C_CYAN" "$C_RESET" "$C_CYAN" "$C_RESET" "$C_CYAN" "$C_RESET" "$C_RED" "$C_RESET"
-        elif [[ "$mode" == "attach" ]]; then
-            printf '  %s[Space/p]%s Pause  %s[n]%s Next  %s[b]%s Prev  %s[+/-]%s Vol  %s[m]%s Mute  %s[s]%s Shuffle  %s[q]%s Detach\033[K\n' \
-                "$C_CYAN" "$C_RESET" "$C_CYAN" "$C_RESET" "$C_CYAN" "$C_RESET" \
-                "$C_CYAN" "$C_RESET" "$C_CYAN" "$C_RESET" "$C_CYAN" "$C_RESET" "$C_YELLOW" "$C_RESET"
-        else
+        if [[ "$mode" == "menu" ]]; then
             printf '  %s[Space/p]%s Pause  %s[n]%s Next  %s[b]%s Prev  %s[+/-]%s Vol  %s[m]%s Mute  %s[s]%s Shuffle  %s[q]%s Menu\033[K\n' \
                 "$C_CYAN" "$C_RESET" "$C_CYAN" "$C_RESET" "$C_CYAN" "$C_RESET" \
                 "$C_CYAN" "$C_RESET" "$C_CYAN" "$C_RESET" "$C_CYAN" "$C_RESET" "$C_YELLOW" "$C_RESET"
+        else
+            printf '  %s[Space/p]%s Pause  %s[n]%s Next  %s[b]%s Prev  %s[+/-]%s Vol  %s[m]%s Mute  %s[q]%s Detach  %s[x]%s Stop\033[K\n' \
+                "$C_CYAN" "$C_RESET" "$C_CYAN" "$C_RESET" "$C_CYAN" "$C_RESET" \
+                "$C_CYAN" "$C_RESET" "$C_CYAN" "$C_RESET" "$C_YELLOW" "$C_RESET" "$C_RED" "$C_RESET"
         fi
         printf '\033[J'
 
@@ -273,11 +269,18 @@ ui_live_player() {
             s|S)
                 player_shuffle_active_queue >/dev/null 2>&1 || true
                 ;;
-            q|Q)
-                if [[ "$mode" == "direct" ]]; then
-                    player_stop >/dev/null 2>&1 || true
+            q|Q|d|D)
+                if [[ "$mode" != "menu" ]]; then
+                    CLEANUP_ON_EXIT=false
                 fi
                 break
+                ;;
+            x|X)
+                if [[ "$mode" != "menu" ]]; then
+                    CLEANUP_ON_EXIT=true
+                    player_stop >/dev/null 2>&1 || true
+                    break
+                fi
                 ;;
         esac
     done
@@ -1069,17 +1072,13 @@ ui_main_menu() {
         printf '  %s 9.%s Play Next Song\n' "$C_CYAN" "$C_RESET"
         printf '  %s10.%s Play Previous Song\n' "$C_CYAN" "$C_RESET"
         printf '  %s11.%s Volume Control\n' "$C_CYAN" "$C_RESET"
-        printf '  %s12.%s Exit\n\n' "$C_RED" "$C_RESET"
+        printf '  %s12.%s Stop & Exit\n\n' "$C_RED" "$C_RESET"
 
-        printf '  %sQuick:%s %s[p]%s Pause/Resume  %s[s]%s Stop  %s[n]%s Next  %s[b]%s Prev  %s[+/-]%s Vol  %s[l]%s Live  %s[h]%s Handoff  %s[r]%s Refresh' \
+        printf '  %sQuick:%s %s[p]%s Pause/Resume  %s[s]%s Stop  %s[n]%s Next  %s[b]%s Prev  %s[+/-]%s Vol  %s[l]%s Live  %s[h]%s Handoff  %s[r]%s Refresh  %s[q]%s Detach\n\n' \
             "$C_GRAY" "$C_RESET" \
             "$C_CYAN" "$C_RESET" "$C_CYAN" "$C_RESET" "$C_CYAN" "$C_RESET" \
             "$C_CYAN" "$C_RESET" "$C_CYAN" "$C_RESET" "$C_CYAN" "$C_RESET" \
-            "$C_MAGENTA" "$C_RESET" "$C_CYAN" "$C_RESET"
-        if [[ "${CLEANUP_ON_EXIT:-true}" == "false" ]]; then
-            printf '  %s[d]%s Detach' "$C_YELLOW" "$C_RESET"
-        fi
-        printf '\n\n'
+            "$C_MAGENTA" "$C_RESET" "$C_CYAN" "$C_RESET" "$C_YELLOW" "$C_RESET"
 
         local choice
         printf '%sSelect option [1-12]: %s' "$C_BOLD" "$C_RESET"
@@ -1112,24 +1111,23 @@ ui_main_menu() {
                 fi
                 ;;
             11) ui_volume_control ;;
-            d|D|detach)
-                if [[ "${CLEANUP_ON_EXIT:-true}" == "false" ]]; then
-                    printf '\n%sDetached — music keeps playing in background.%s\n' "$C_CYAN" "$C_RESET"
-                    return 0
+            d|D|detach|q|Q)
+                if mpv_is_running; then
+                    local idle
+                    idle=$(mpv_get_prop "idle-active" 2>/dev/null || printf 'true')
+                    if [[ "$idle" == "false" ]]; then
+                        CLEANUP_ON_EXIT=false
+                        printf '\n%sDetached — music keeps playing in background. (Reopen: music live | Stop: music ctl stop)%s\n' "$C_CYAN" "$C_RESET"
+                        return 0
+                    fi
                 fi
-                set_flash err "Not attached to a background player."
-                ;;
-            12|exit|quit)
                 CLEANUP_ON_EXIT=true
                 player_stop >/dev/null 2>&1 || true
                 printf '\n%sGoodbye! Thanks for listening with %s.%s\n' "$C_CYAN" "$APP_NAME" "$C_RESET"
                 return 0
                 ;;
-            q|Q)
-                if [[ "${CLEANUP_ON_EXIT:-true}" == "false" ]]; then
-                    printf '\n%sDetached — music keeps playing in background.%s\n' "$C_CYAN" "$C_RESET"
-                    return 0
-                fi
+            12|exit|quit)
+                CLEANUP_ON_EXIT=true
                 player_stop >/dev/null 2>&1 || true
                 printf '\n%sGoodbye! Thanks for listening with %s.%s\n' "$C_CYAN" "$APP_NAME" "$C_RESET"
                 return 0

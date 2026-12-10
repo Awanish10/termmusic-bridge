@@ -140,6 +140,9 @@ finish_cli_playback() {
     fi
     if [[ -t 0 && -t 1 ]]; then
         ui_live_player "direct"
+        if [[ "$CLEANUP_ON_EXIT" == "false" ]]; then
+            printf '%sDetached — music keeps playing in background. (Reopen: music live | Stop: music ctl stop)%s\n' "$C_CYAN" "$C_RESET"
+        fi
     else
         wait_for_noninteractive_playback
     fi
@@ -505,12 +508,22 @@ main() {
         if find_active_playback_runtime; then
             CLEANUP_ON_EXIT=false
             ui_live_player "attach"
+            if [[ "$CLEANUP_ON_EXIT" == "false" ]]; then
+                printf '%sDetached — music keeps playing in background. (Reopen: music live | Stop: music ctl stop)%s\n' "$C_CYAN" "$C_RESET"
+            else
+                printf '%sPlayback stopped.%s\n' "$C_YELLOW" "$C_RESET"
+            fi
             exit 0
         fi
         configure_runtime_paths "daemon"
         if mpv_is_running; then
             CLEANUP_ON_EXIT=false
             ui_live_player "attach"
+            if [[ "$CLEANUP_ON_EXIT" == "false" ]]; then
+                printf '%sDetached — music keeps playing in background. (Reopen: music live | Stop: music ctl stop)%s\n' "$C_CYAN" "$C_RESET"
+            else
+                printf '%sPlayback stopped.%s\n' "$C_YELLOW" "$C_RESET"
+            fi
             exit 0
         fi
         ui_msg_warn "No active playback running. Opening Menu UI..."
@@ -630,6 +643,13 @@ main() {
     if [[ "$daemon_flag" == "true" ]]; then
         configure_runtime_paths "daemon"
         CLEANUP_ON_EXIT=false
+    else
+        configure_runtime_paths "daemon"
+        if ! mpv_is_running; then
+            MUSIC_DAEMON_MODE="false"
+        else
+            configure_runtime_paths "session"
+        fi
     fi
 
     check_dependencies || exit 1
