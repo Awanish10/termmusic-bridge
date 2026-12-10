@@ -742,6 +742,32 @@ handoff_current_playback() {
     return 1
 }
 
+pull_playback_from_peer() {
+    local source_peer="${1:-}"
+    local local_role
+    if [[ -n "${TERMUX_VERSION:-}" || -d "/data/data/com.termux" ]]; then
+        local_role="phone"
+        [[ -z "$source_peer" ]] && source_peer="laptop"
+    else
+        local_role="laptop"
+        [[ -z "$source_peer" ]] && source_peer="phone"
+    fi
+
+    local remote_host env_prefix
+    if [[ "$source_peer" == "laptop" ]]; then
+        remote_host="${MUSIC_LAPTOP_HOST:-laptop}"
+        env_prefix='PATH="$HOME/bin:$HOME/.local/bin:$PATH" XDG_RUNTIME_DIR="/run/user/$(id -u)"'
+    elif [[ "$source_peer" == "phone" ]]; then
+        remote_host="${MUSIC_PHONE_HOST:-phone}"
+        env_prefix='PATH="$HOME/bin:$HOME/.local/bin:$PATH"'
+    else
+        LAST_ERROR_MSG="Unknown source device: $source_peer (use 'phone' or 'laptop')."
+        return 1
+    fi
+
+    ssh "$remote_host" "${env_prefix} music handoff ${local_role}"
+}
+
 # Outputs lines of: video_id<TAB>duration<TAB>title
 extract_youtube_playlist() {
     local url="$1"
@@ -1102,6 +1128,32 @@ handoff_current_playback() {
     fi
     LAST_ERROR_MSG="Failed to hand off playback to $target."
     return 1
+}
+
+pull_playback_from_peer() {
+    local source_peer="${1:-}"
+    local local_role
+    if [[ -n "${TERMUX_VERSION:-}" || -d "/data/data/com.termux" ]]; then
+        local_role="phone"
+        [[ -z "$source_peer" ]] && source_peer="laptop"
+    else
+        local_role="laptop"
+        [[ -z "$source_peer" ]] && source_peer="phone"
+    fi
+
+    local remote_host env_prefix
+    if [[ "$source_peer" == "laptop" ]]; then
+        remote_host="${MUSIC_LAPTOP_HOST:-laptop}"
+        env_prefix='PATH="$HOME/bin:$HOME/.local/bin:$PATH" XDG_RUNTIME_DIR="/run/user/$(id -u)"'
+    elif [[ "$source_peer" == "phone" ]]; then
+        remote_host="${MUSIC_PHONE_HOST:-phone}"
+        env_prefix='PATH="$HOME/bin:$HOME/.local/bin:$PATH"'
+    else
+        LAST_ERROR_MSG="Unknown source device: $source_peer (use 'phone' or 'laptop')."
+        return 1
+    fi
+
+    ssh "$remote_host" "${env_prefix} music handoff ${local_role}"
 }
 
 # ------------------------------------------------------------------------------

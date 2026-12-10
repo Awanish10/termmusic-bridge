@@ -1159,11 +1159,29 @@ ui_main_menu() {
                 if [[ -n "${TERMUX_VERSION:-}" || -d "/data/data/com.termux" ]]; then
                     peer="laptop"
                 fi
-                printf '%sHanding off playback to %s...%s\n' "$C_CYAN" "$peer" "$C_RESET"
-                if handoff_current_playback "$peer"; then
-                    set_flash ok "Handed off playback to $peer."
+                local is_active=false
+                if mpv_is_running; then
+                    local idle
+                    idle=$(mpv_get_prop "idle-active" 2>/dev/null || printf 'true')
+                    [[ "$idle" == "false" ]] && is_active=true
+                fi
+                if [[ "$is_active" == "true" ]]; then
+                    printf '%sHanding off playback to %s...%s\n' "$C_CYAN" "$peer" "$C_RESET"
+                    if handoff_current_playback "$peer"; then
+                        set_flash ok "Handed off playback to $peer."
+                    else
+                        set_flash err "$LAST_ERROR_MSG"
+                    fi
                 else
-                    set_flash err "$LAST_ERROR_MSG"
+                    printf '%sPulling playback from %s...%s\n' "$C_CYAN" "$peer" "$C_RESET"
+                    if pull_playback_from_peer "$peer"; then
+                        # Re-attach menu to newly pulled local daemon
+                        configure_runtime_paths "daemon"
+                        CLEANUP_ON_EXIT=false
+                        set_flash ok "Pulled playback from $peer."
+                    else
+                        set_flash err "Nothing playing locally or on $peer."
+                    fi
                 fi
                 ;;
             ""|r|R|refresh)

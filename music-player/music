@@ -59,6 +59,8 @@ ${C_BOLD}Usage:${C_RESET}
   music ctl <cmd>                     Control daemon (status|pause|next|prev|stop|shuffle|mute|vol|sleep|save)
   music handoff [phone|laptop] [--ui|--live]
                                       Move live playback + position to other device
+  music pull [phone|laptop] [--ui|--live]
+                                      Pull active playback from other device onto this device
   music --phone [args...]             Control TermMusic on your phone (SSH Host 'phone')
   music --laptop [args...]            Control TermMusic on your laptop (SSH Host 'laptop')
   music --help                        Show this help message
@@ -267,19 +269,35 @@ cli_play_radio() {
 cli_handoff() {
     local target=""
     local open_mode=""
+    local pull_mode=false
     local arg
-    for arg in "$@"; do
+    while (( $# > 0 )); do
+        arg="$1"
         case "$arg" in
             --ui)   open_mode="ui" ;;
             --live) open_mode="live" ;;
+            here)   pull_mode=true ;;
+            from)
+                pull_mode=true
+                if (( $# >= 2 )) && [[ "${2:-}" == "phone" || "${2:-}" == "laptop" ]]; then
+                    target="$2"
+                    shift
+                fi
+                ;;
             phone|laptop) target="$arg" ;;
             *)
                 ui_msg_err "Unknown handoff option: $arg"
-                printf 'Usage: music handoff [phone|laptop] [--ui|--live]\n' >&2
+                printf 'Usage: music handoff [phone|laptop|here|from <peer>] [--ui|--live]\n' >&2
                 return 1
                 ;;
         esac
+        shift
     done
+
+    if [[ "$pull_mode" == "true" ]]; then
+        cli_pull_handoff ${target:+"$target"} ${open_mode:+"--$open_mode"}
+        return $?
+    fi
 
     if [[ -z "$target" ]]; then
         if [[ -n "${TERMUX_VERSION:-}" || -d "/data/data/com.termux" ]]; then
@@ -306,6 +324,39 @@ cli_handoff() {
     ui_msg_ok "Handed off to $target."
     if [[ -n "$open_mode" ]]; then
         cli_remote_bridge "$target" "$open_mode"
+    fi
+    return 0
+}
+
+cli_pull_handoff() {
+    local source_peer=""
+    local open_mode=""
+    local arg
+    for arg in "$@"; do
+        case "$arg" in
+            --ui)   open_mode="ui" ;;
+            --live) open_mode="live" ;;
+            phone|laptop) source_peer="$arg" ;;
+            *)
+                ui_msg_err "Unknown pull option: $arg"
+                printf 'Usage: music pull [phone|laptop] [--ui|--live]\n' >&2
+                return 1
+                ;;
+        esac
+    done
+
+    CLEANUP_ON_EXIT=false
+    check_dependencies || return 1
+
+    if ! pull_playback_from_peer "$source_peer"; then
+        ui_msg_err "${LAST_ERROR_MSG:-Failed to pull playback from peer.}"
+        return 1
+    fi
+
+    if [[ "$open_mode" == "live" ]]; then
+        exec "$SCRIPT_PATH" live
+    elif [[ "$open_mode" == "ui" ]]; then
+        exec "$SCRIPT_PATH" ui
     fi
     return 0
 }
@@ -554,6 +605,12 @@ main() {
     if [[ "${1:-}" == "handoff" ]]; then
         shift
         cli_handoff "$@"
+        exit $?
+    fi
+
+    if [[ "${1:-}" == "pull" ]]; then
+        shift
+        cli_pull_handoff "$@"
         exit $?
     fi
 
