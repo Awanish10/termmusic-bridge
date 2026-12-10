@@ -165,11 +165,15 @@ music ctl status | pause | next | prev | vol 70 | sleep off | stop
 ```zsh
 # From Ubuntu -> Phone
 music --phone "Kesariya"
+music --phone live                       # Open phone Live Player UI ('q' to detach)
+music --phone                            # Open phone Menu UI ('d' to detach)
 music --phone status | pause | next | vol +10 | stop
 music handoff phone
 
 # From Termux -> Laptop
 music --laptop "Kesariya"
+music --laptop live                      # Open laptop Live Player UI ('q' to detach)
+music --laptop                           # Open laptop Menu UI ('d' to detach)
 music --laptop status | pause | next | vol 60 | stop
 music handoff laptop
 ```

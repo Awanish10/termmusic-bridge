@@ -15,12 +15,13 @@ A lightweight, pure-Bash terminal YouTube Music player (**TermMusic**) paired wi
 - **Offline Download** (`--save "song"`, `music ctl save`) — saves tracks as `.opus` to `~/Music/Offline/`
 
 ### 2. Bidirectional Remote Control & Audio Handoff
-- **Control Phone from Laptop**: `music --phone "Kesariya"`, `music --phone pause`, `music --phone vol 70`
-- **Control Laptop from Phone**: `music --laptop "Kesariya"`, `music --laptop pause`, `music --laptop stop`
+- **Control Phone from Laptop**: `music --phone "Kesariya"`, `music --phone live`, `music --phone pause`, `music --phone vol 70`
+- **Control Laptop from Phone**: `music --laptop "Kesariya"`, `music --laptop live`, `music --laptop pause`, `music --laptop stop`
 - **Spotify-Connect-Style Audio Handoff**:
   ```zsh
   music handoff phone    # Moves current song, queue, volume & timestamp from Laptop -> Phone
   music handoff laptop   # Moves current playback from Phone -> Laptop
+  music --phone live     # Open phone Live Player UI over SSH ('q' to minimize/detach)
   ```
 
 ### 3. Bridge Utilities (`~/bin/`)
