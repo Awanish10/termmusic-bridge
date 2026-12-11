@@ -302,6 +302,8 @@ mpv_stop_daemon() {
         fi
     fi
     rm -f -- "$MPV_SOCKET" "$MPV_PID_FILE"
+    termux_notify_clear
+    termux_release_wakelock
 }
 
 cleanup_runtime() {
@@ -310,6 +312,64 @@ cleanup_runtime() {
     if [[ -n "${RUNTIME_DIR:-}" && -d "$RUNTIME_DIR" ]]; then
         rm -rf -- "$RUNTIME_DIR"
     fi
+}
+
+is_termux_env() {
+    [[ -n "${TERMUX_VERSION:-}" || -d "/data/data/com.termux" ]]
+}
+
+termux_acquire_wakelock() {
+    is_termux_env || return 0
+    if command -v termux-wake-lock >/dev/null 2>&1; then
+        termux-wake-lock >/dev/null 2>&1 &
+    fi
+}
+
+termux_release_wakelock() {
+    is_termux_env || return 0
+    if command -v termux-wake-unlock >/dev/null 2>&1; then
+        termux-wake-unlock >/dev/null 2>&1 &
+    fi
+}
+
+termux_notify_clear() {
+    is_termux_env || return 0
+    if command -v termux-notification-remove >/dev/null 2>&1; then
+        termux-notification-remove termmusic >/dev/null 2>&1 &
+    fi
+}
+
+termux_notify_update() {
+    is_termux_env || return 0
+    command -v termux-notification >/dev/null 2>&1 || return 0
+
+    local state="${1:-Playing}"
+    local fallback_title="${2:-TermMusic}"
+    local title="$fallback_title"
+    if mpv_is_running; then
+        local live_title
+        live_title=$(mpv_get_prop "media-title" 2>/dev/null || true)
+        if [[ -n "$live_title" && "$live_title" != ytsearch1:* ]]; then
+            title="$live_title"
+        fi
+    fi
+
+    local music_bin="${SCRIPT_PATH:-$HOME/music-player/music}"
+    local path_env="PATH=\"$HOME/bin:$HOME/.local/bin:/data/data/com.termux/files/usr/bin:\$PATH\""
+    (
+        termux-notification \
+            --id termmusic \
+            --ongoing \
+            --alert-once \
+            --title "TermMusic • ${state}" \
+            --content "$title" \
+            --button1 "Pause/Play" \
+            --button1-action "${path_env} \"${music_bin}\" ctl pause" \
+            --button2 "Next" \
+            --button2-action "${path_env} \"${music_bin}\" ctl next" \
+            --button3 "Push" \
+            --button3-action "${path_env} \"${music_bin}\" push" >/dev/null 2>&1
+    ) &
 }
 
 mpv_ipc() {
@@ -691,6 +751,38 @@ mpv_export_handoff_state() {
     return 0
 }
 
+cleanup_stale_runtimes() {
+    local saved_dir="${RUNTIME_DIR:-}"
+    local saved_daemon="${MUSIC_DAEMON_MODE:-false}"
+    local dir pid idle
+
+    while IFS= read -r dir; do
+        [[ -d "$dir" ]] || continue
+        [[ "$dir" == "${RUNTIME_BASE}/music-player-daemon" ]] && continue
+        [[ -n "$saved_dir" && "$dir" == "$saved_dir" ]] && continue
+        configure_runtime_paths "$dir"
+        if [[ -f "$MPV_PID_FILE" ]]; then
+            pid=$(<"$MPV_PID_FILE")
+            if [[ "$pid" =~ ^[0-9]+$ ]] && kill -0 "$pid" 2>/dev/null; then
+                idle=$(mpv_get_prop "idle-active" 2>/dev/null || printf 'true')
+                if [[ "$idle" == "true" ]]; then
+                    mpv_ipc '{"command":["quit"]}' >/dev/null 2>&1 || true
+                    kill -TERM "$pid" 2>/dev/null || true
+                    rm -rf -- "$dir"
+                fi
+                continue
+            fi
+        fi
+        rm -rf -- "$dir"
+    done < <(ls -dt "${RUNTIME_BASE}"/music-player-* 2>/dev/null || true)
+
+    if [[ "$saved_daemon" == "true" ]]; then
+        configure_runtime_paths "daemon"
+    elif [[ -n "$saved_dir" ]]; then
+        configure_runtime_paths "$saved_dir"
+    fi
+}
+
 find_active_playback_runtime() {
     configure_runtime_paths "daemon"
     if mpv_is_running; then
@@ -821,366 +913,6 @@ extract_youtube_playlist() {
 }
 
 # ------------------------------------------------------------------------------
-# Auto-Radio (YouTube Mix), Offline Download, Sleep Timer & Audio Handoff
-# ------------------------------------------------------------------------------
-extract_video_id_from_target() {
-    local input="$1"
-    clear_last_error
-
-    if [[ "$input" =~ [?\&]v=([a-zA-Z0-9_-]{11}) ]]; then
-        printf '%s' "${BASH_REMATCH[1]}"
-        return 0
-    elif [[ "$input" =~ youtu\.be/([a-zA-Z0-9_-]{11}) ]]; then
-        printf '%s' "${BASH_REMATCH[1]}"
-        return 0
-    elif [[ "$input" =~ ^[a-zA-Z0-9_-]{11}$ ]]; then
-        printf '%s' "$input"
-        return 0
-    fi
-
-    local err_file="${RUNTIME_DIR}/ytdlp_id_err.log"
-    local vid
-    vid=$(yt-dlp \
-        --flat-playlist \
-        --no-warnings \
-        --socket-timeout "$YTDLP_TIMEOUT" \
-        --print "%(id)s" \
-        -- "ytsearch1:${input}" 2>"$err_file" | head -n1)
-
-    if [[ -z "$vid" ]]; then
-        local err_msg=""
-        [[ -f "$err_file" ]] && err_msg=$(<"$err_file")
-        set_last_error "$(classify_ytdlp_error "$err_msg")"
-        return 1
-    fi
-    printf '%s' "$vid"
-    return 0
-}
-
-# Outputs lines of: video_id<TAB>duration<TAB>title
-extract_youtube_radio() {
-    local seed="$1"
-    local limit="${2:-25}"
-    clear_last_error
-
-    local vid
-    vid=$(extract_video_id_from_target "$seed") || return 1
-
-    local mix_url="https://www.youtube.com/watch?v=${vid}&list=RD${vid}"
-    local err_file="${RUNTIME_DIR}/ytdlp_radio_err.log"
-    local out
-    out=$(yt-dlp \
-        --flat-playlist \
-        --yes-playlist \
-        --no-warnings \
-        --ignore-errors \
-        --playlist-end "$limit" \
-        --socket-timeout "$YTDLP_TIMEOUT" \
-        --print "%(id)s"$'\t'"%(duration_string)s"$'\t'"%(title)s" \
-        -- "$mix_url" 2>"$err_file")
-
-    if [[ -z "$out" ]]; then
-        # Fallback to single resolved track if YouTube Mix is unavailable
-        printf '%s\t?:??\t%s\n' "$vid" "$seed"
-        return 0
-    fi
-
-    printf '%s\n' "$out"
-    return 0
-}
-
-save_offline_track() {
-    local target="$1"
-    clear_last_error
-    mkdir -p -- "$OFFLINE_DIR" || {
-        set_last_error "Could not create offline directory: $OFFLINE_DIR"
-        return 1
-    }
-
-    local dl_target="$target"
-    if ! is_url "$target"; then
-        dl_target="ytsearch1:${target}"
-    fi
-
-    yt-dlp \
-        --no-warnings \
-        --socket-timeout "$YTDLP_TIMEOUT" \
-        -x --audio-format opus --audio-quality 0 \
-        -o "${OFFLINE_DIR}/%(title)s.%(ext)s" \
-        -- "$dl_target"
-}
-
-parse_duration_seconds() {
-    local raw="${1,,}"
-    if [[ "$raw" =~ ^[0-9]+$ ]]; then
-        printf '%d' "$raw"
-        return 0
-    fi
-    local total=0 rest="$raw"
-    if [[ "$rest" =~ ^([0-9]+)h(.*)$ ]]; then
-        total=$(( total + BASH_REMATCH[1] * 3600 ))
-        rest="${BASH_REMATCH[2]}"
-    fi
-    if [[ "$rest" =~ ^([0-9]+)m(.*)$ ]]; then
-        total=$(( total + BASH_REMATCH[1] * 60 ))
-        rest="${BASH_REMATCH[2]}"
-    fi
-    if [[ "$rest" =~ ^([0-9]+)s?$ ]] && [[ -n "${BASH_REMATCH[1]}" ]]; then
-        total=$(( total + BASH_REMATCH[1] ))
-        rest=""
-    fi
-    if [[ -n "$rest" ]] || (( total <= 0 )); then
-        return 1
-    fi
-    printf '%d' "$total"
-    return 0
-}
-
-sleep_timer_cancel() {
-    if [[ -n "${SLEEP_PID_FILE:-}" && -f "$SLEEP_PID_FILE" ]]; then
-        local spid
-        spid=$(<"$SLEEP_PID_FILE")
-        if [[ "$spid" =~ ^[0-9]+$ ]] && kill -0 "$spid" 2>/dev/null; then
-            kill "$spid" 2>/dev/null || true
-        fi
-        rm -f -- "$SLEEP_PID_FILE"
-    fi
-    if [[ -n "${SLEEP_UNTIL_FILE:-}" ]]; then
-        rm -f -- "$SLEEP_UNTIL_FILE" 2>/dev/null || true
-    fi
-}
-
-sleep_timer_start() {
-    local spec="$1"
-    LAST_ERROR_MSG=""
-
-    if [[ "${spec,,}" == "off" || "${spec,,}" == "cancel" || "$spec" == "0" ]]; then
-        sleep_timer_cancel
-        return 0
-    fi
-
-    local secs
-    if ! secs=$(parse_duration_seconds "$spec"); then
-        LAST_ERROR_MSG="Invalid duration \"$spec\". Examples: 30m, 1h, 90s, 1h15m."
-        return 1
-    fi
-
-    if ! mpv_is_running; then
-        LAST_ERROR_MSG="Player is not running."
-        return 1
-    fi
-
-    sleep_timer_cancel
-    local now until
-    now=$(date +%s)
-    until=$(( now + secs ))
-    printf '%s\n' "$until" > "$SLEEP_UNTIL_FILE"
-
-    local script_dir_q
-    script_dir_q=$(printf '%q' "$SCRIPT_DIR")
-    local timer_cmd="
-        source ${script_dir_q}/config.sh
-        configure_runtime_paths $( [[ "$MUSIC_DAEMON_MODE" == "true" ]] && printf 'daemon' || printf 'session' )
-        source ${script_dir_q}/lib/player.sh
-        while (( \$(date +%s) < $until )); do
-            mpv_is_running || { rm -f -- \"\$SLEEP_PID_FILE\" \"\$SLEEP_UNTIL_FILE\"; exit 0; }
-            sleep 3
-        done
-        if mpv_is_running; then
-            cur=\$(mpv_get_prop volume 2>/dev/null || printf '80')
-            cur=\${cur%%.*}
-            [[ \"\$cur\" =~ ^[0-9]+$ ]] || cur=80
-            for step in 4 3 2 1 0; do
-                mpv_set_prop volume \$(( cur * step / 5 )) true >/dev/null 2>&1 || break
-                sleep 1
-            done
-            mpv_stop_daemon
-        fi
-        rm -f -- \"\$SLEEP_PID_FILE\" \"\$SLEEP_UNTIL_FILE\"
-    "
-
-    if command -v setsid >/dev/null 2>&1; then
-        setsid bash -c "$timer_cmd" </dev/null >/dev/null 2>&1 &
-    else
-        nohup bash -c "$timer_cmd" </dev/null >/dev/null 2>&1 &
-    fi
-    printf '%s\n' "$!" > "$SLEEP_PID_FILE"
-    return 0
-}
-
-mpv_wait_ready_and_seek() {
-    local pos_sec="${1:-0}"
-    local pos_int="${pos_sec%%.*}"
-    [[ ! "$pos_int" =~ ^[0-9]+$ ]] && pos_int=0
-
-    local i idle tpos saw_active=false
-    for (( i=0; i<60; i++ )); do
-        sleep 0.25
-        mpv_is_running || return 1
-        idle=$(mpv_get_prop "idle-active" 2>/dev/null || printf 'unknown')
-        if [[ "$idle" == "false" ]]; then
-            saw_active=true
-            tpos=$(mpv_get_prop "time-pos" 2>/dev/null || true)
-            if [[ -n "$tpos" ]]; then
-                mpv_set_prop "mute" "false" "true" >/dev/null 2>&1 || true
-                mpv_set_prop "pause" "false" "true" >/dev/null 2>&1 || true
-                if (( pos_int > 1 )); then
-                    mpv_cmd seek "$pos_int" absolute >/dev/null 2>&1 || true
-                fi
-                return 0
-            fi
-        elif [[ "$idle" == "true" && "$saw_active" == "true" ]]; then
-            return 1
-        fi
-    done
-    return 1
-}
-
-# Prints metadata header lines followed by target<TAB>title lines for handoff
-mpv_export_handoff_state() {
-    LAST_ERROR_MSG=""
-    if ! mpv_is_running; then
-        LAST_ERROR_MSG="Nothing is currently playing in daemon."
-        return 1
-    fi
-    local idle
-    idle=$(mpv_get_prop "idle-active" 2>/dev/null || printf 'true')
-    if [[ "$idle" == "true" ]]; then
-        LAST_ERROR_MSG="Daemon is idle — nothing to hand off."
-        return 1
-    fi
-
-    local pos vol ppos source_name=""
-    pos=$(mpv_get_prop "time-pos" 2>/dev/null || printf '0')
-    vol=$(mpv_get_prop "volume" 2>/dev/null || printf '%s' "$CURRENT_VOLUME")
-    vol="${vol%%.*}"
-    ppos=$(mpv_get_prop "playlist-pos" 2>/dev/null || printf '0')
-    [[ ! "$ppos" =~ ^[0-9]+$ ]] && ppos=0
-    if [[ -f "$QUEUE_META_FILE" ]]; then
-        # shellcheck source=/dev/null
-        source "$QUEUE_META_FILE" 2>/dev/null || true
-        source_name="${SOURCE:-Handoff}"
-    fi
-
-    printf 'META\t%s\t%s\t%s\t%s\n' "$vol" "$pos" "$ppos" "${source_name:-Handoff}"
-
-    if [[ "$HAS_JQ" == "true" ]]; then
-        local pl_json reply_line
-        pl_json=$(mpv_ipc '{"command":["get_property","playlist"]}' 2>/dev/null || true)
-        reply_line=$(printf '%s\n' "$pl_json" | grep -m1 '"error":' || true)
-        [[ -n "$reply_line" ]] && pl_json="$reply_line"
-        if [[ -n "$pl_json" ]]; then
-            local rows
-            rows=$(printf '%s\n' "$pl_json" | jq -r '.data[]? | [(.filename // ""), (.title // .filename // "")] | @tsv' 2>/dev/null || true)
-            if [[ -n "$rows" ]]; then
-                printf '%s\n' "$rows"
-                return 0
-            fi
-        fi
-    fi
-
-    local path title
-    path=$(mpv_get_prop "path" 2>/dev/null || true)
-    title=$(mpv_get_prop "media-title" 2>/dev/null || printf '%s' "$path")
-    if [[ -z "$path" ]]; then
-        LAST_ERROR_MSG="Could not read active track path."
-        return 1
-    fi
-    printf '%s\t%s\n' "$path" "$title"
-    return 0
-}
-
-find_active_playback_runtime() {
-    configure_runtime_paths "daemon"
-    if mpv_is_running; then
-        local idle
-        idle=$(mpv_get_prop "idle-active" 2>/dev/null || printf 'true')
-        if [[ "$idle" == "false" ]]; then
-            return 0
-        fi
-    fi
-
-    local dir idle
-    while IFS= read -r dir; do
-        [[ -d "$dir" ]] || continue
-        [[ "$dir" == "${RUNTIME_BASE}/music-player-daemon" ]] && continue
-        configure_runtime_paths "$dir"
-        if mpv_is_running; then
-            idle=$(mpv_get_prop "idle-active" 2>/dev/null || printf 'true')
-            if [[ "$idle" == "false" ]]; then
-                return 0
-            fi
-        fi
-    done < <(ls -dt "${RUNTIME_BASE}"/music-player-* 2>/dev/null || true)
-
-    return 1
-}
-
-handoff_current_playback() {
-    local target="${1:-}"
-    if [[ -z "$target" ]]; then
-        if [[ -n "${TERMUX_VERSION:-}" || -d "/data/data/com.termux" ]]; then
-            target="laptop"
-        else
-            target="phone"
-        fi
-    fi
-
-    local state_blob
-    if ! state_blob=$(mpv_export_handoff_state); then
-        return 1
-    fi
-
-    local remote_host env_prefix
-    if [[ "$target" == "laptop" ]]; then
-        remote_host="${MUSIC_LAPTOP_HOST:-laptop}"
-        env_prefix='PATH="$HOME/bin:$HOME/.local/bin:$PATH" XDG_RUNTIME_DIR="/run/user/$(id -u)"'
-    elif [[ "$target" == "phone" ]]; then
-        remote_host="${MUSIC_PHONE_HOST:-phone}"
-        env_prefix='PATH="$HOME/bin:$HOME/.local/bin:$PATH"'
-    else
-        LAST_ERROR_MSG="Unknown handoff target: $target (use 'phone' or 'laptop')."
-        return 1
-    fi
-
-    if printf '%s\n' "$state_blob" | ssh -o BatchMode=yes "$remote_host" "${env_prefix} music ctl _handoff_load"; then
-        player_stop >/dev/null 2>&1 || true
-        return 0
-    fi
-    LAST_ERROR_MSG="Failed to reach \"$remote_host\". Run \"music-pair\" to link devices (or check sshd)."
-    return 1
-}
-
-pull_playback_from_peer() {
-    local source_peer="${1:-}"
-    local local_role
-    if [[ -n "${TERMUX_VERSION:-}" || -d "/data/data/com.termux" ]]; then
-        local_role="phone"
-        [[ -z "$source_peer" ]] && source_peer="laptop"
-    else
-        local_role="laptop"
-        [[ -z "$source_peer" ]] && source_peer="phone"
-    fi
-
-    local remote_host env_prefix
-    if [[ "$source_peer" == "laptop" ]]; then
-        remote_host="${MUSIC_LAPTOP_HOST:-laptop}"
-        env_prefix='PATH="$HOME/bin:$HOME/.local/bin:$PATH" XDG_RUNTIME_DIR="/run/user/$(id -u)"'
-    elif [[ "$source_peer" == "phone" ]]; then
-        remote_host="${MUSIC_PHONE_HOST:-phone}"
-        env_prefix='PATH="$HOME/bin:$HOME/.local/bin:$PATH"'
-    else
-        LAST_ERROR_MSG="Unknown source device: $source_peer (use 'phone' or 'laptop')."
-        return 1
-    fi
-
-    if ! ssh -o BatchMode=yes "$remote_host" "${env_prefix} music handoff ${local_role}"; then
-        LAST_ERROR_MSG="Could not pull from \"$remote_host\". Ensure a song is playing there and run \"music-pair\" if unpaired."
-        return 1
-    fi
-}
-
-# ------------------------------------------------------------------------------
 # Playback actions
 # ------------------------------------------------------------------------------
 save_queue_meta() {
@@ -1221,6 +953,8 @@ play_single_target() {
             local tpos
             tpos=$(mpv_get_prop "time-pos" 2>/dev/null || true)
             if [[ -n "$tpos" ]]; then
+                termux_acquire_wakelock
+                termux_notify_update "Playing" "$display_title"
                 return 0
             fi
         elif [[ "$idle" == "true" ]] && { [[ "$saw_active" == "true" ]] || (( i >= 16 )); }; then
@@ -1305,6 +1039,8 @@ play_queue_from_stream() {
     done
 
     mpv_set_prop "pause" "false" "true" >/dev/null 2>&1 || true
+    termux_acquire_wakelock
+    termux_notify_update "Playing" "$source_name"
     return 0
 }
 
@@ -1320,29 +1056,61 @@ player_toggle_pause() {
         LAST_ERROR_MSG="Player is idle. Play a song or playlist first."
         return 1
     fi
-    mpv_cmd cycle pause
+    mpv_cmd cycle pause || return 1
+    local paused
+    paused=$(mpv_get_prop "pause" 2>/dev/null || printf 'false')
+    if [[ "$paused" == "true" ]]; then
+        termux_notify_update "Paused" "TermMusic"
+    else
+        termux_acquire_wakelock
+        termux_notify_update "Playing" "TermMusic"
+    fi
+    return 0
 }
 
 player_pause() {
     mpv_is_running || return 1
-    mpv_set_prop "pause" "true" "true"
+    mpv_set_prop "pause" "true" "true" || return 1
+    termux_notify_update "Paused" "TermMusic"
 }
 
 player_resume() {
     mpv_is_running || return 1
-    mpv_set_prop "pause" "false" "true"
+    mpv_set_prop "pause" "false" "true" || return 1
+    termux_acquire_wakelock
+    termux_notify_update "Playing" "TermMusic"
+}
+
+player_seek() {
+    local offset="${1:-10}"
+    LAST_ERROR_MSG=""
+    if ! mpv_is_running; then
+        LAST_ERROR_MSG="Nothing is currently playing."
+        return 1
+    fi
+    local idle
+    idle=$(mpv_get_prop "idle-active" 2>/dev/null || printf 'true')
+    if [[ "$idle" == "true" ]]; then
+        LAST_ERROR_MSG="Player is idle. Play a song or playlist first."
+        return 1
+    fi
+    mpv_cmd seek "$offset" relative
 }
 
 player_stop() {
     LAST_ERROR_MSG=""
     if ! mpv_is_running; then
         LAST_ERROR_MSG="Player is already stopped."
+        termux_notify_clear
+        termux_release_wakelock
         return 0
     fi
     mpv_cmd stop >/dev/null 2>&1 || true
     mpv_cmd playlist-clear >/dev/null 2>&1 || true
     SHUFFLE_ACTIVE=false
     rm -f -- "$QUEUE_META_FILE"
+    termux_notify_clear
+    termux_release_wakelock
     return 0
 }
 
@@ -1363,7 +1131,8 @@ player_next() {
         LAST_ERROR_MSG="Already at the last track ($((pos + 1))/$count)."
         return 1
     fi
-    mpv_cmd playlist-next
+    mpv_cmd playlist-next || return 1
+    termux_notify_update "Playing" "Next Track"
 }
 
 player_prev() {
@@ -1383,7 +1152,8 @@ player_prev() {
         LAST_ERROR_MSG="Already at the first track (1/$count)."
         return 1
     fi
-    mpv_cmd playlist-prev
+    mpv_cmd playlist-prev || return 1
+    termux_notify_update "Playing" "Previous Track"
 }
 
 player_shuffle_active_queue() {

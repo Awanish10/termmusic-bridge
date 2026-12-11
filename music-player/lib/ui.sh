@@ -235,11 +235,11 @@ ui_live_player() {
         printf '\033[K\n'
         ui_hr
         if [[ "$mode" == "menu" ]]; then
-            printf '  %s[Space/p]%s Pause  %s[n]%s Next  %s[b]%s Prev  %s[+/-]%s Vol  %s[m]%s Mute  %s[s]%s Shuffle  %s[q]%s Menu\033[K\n' \
+            printf '  %s[Space/p]%s Pause  %s[←/→]%s Seek  %s[n/b]%s Track  %s[+/-]%s Vol  %s[m]%s Mute  %s[s]%s Shuffle  %s[q]%s Menu\033[K\n' \
                 "$C_CYAN" "$C_RESET" "$C_CYAN" "$C_RESET" "$C_CYAN" "$C_RESET" \
                 "$C_CYAN" "$C_RESET" "$C_CYAN" "$C_RESET" "$C_CYAN" "$C_RESET" "$C_YELLOW" "$C_RESET"
         else
-            printf '  %s[Space/p]%s Pause  %s[n]%s Next  %s[b]%s Prev  %s[+/-]%s Vol  %s[m]%s Mute  %s[q]%s Detach  %s[x]%s Stop\033[K\n' \
+            printf '  %s[Space/p]%s Pause  %s[←/→]%s Seek  %s[n/b]%s Track  %s[+/-]%s Vol  %s[m]%s Mute  %s[q]%s Detach  %s[x]%s Stop\033[K\n' \
                 "$C_CYAN" "$C_RESET" "$C_CYAN" "$C_RESET" "$C_CYAN" "$C_RESET" \
                 "$C_CYAN" "$C_RESET" "$C_CYAN" "$C_RESET" "$C_YELLOW" "$C_RESET" "$C_RED" "$C_RESET"
         fi
@@ -247,9 +247,24 @@ ui_live_player() {
 
         local key=""
         IFS= read -rsn1 -t 1 key || true
+        if [[ "$key" == $'\033' ]]; then
+            local seq=""
+            IFS= read -rsn2 -t 0.05 seq || true
+            case "$seq" in
+                "[C") player_seek 10 >/dev/null 2>&1 || true ;;
+                "[D") player_seek -10 >/dev/null 2>&1 || true ;;
+            esac
+            continue
+        fi
         case "$key" in
             " "|p|P)
                 player_toggle_pause >/dev/null 2>&1 || true
+                ;;
+            ">"|".")
+                player_seek 10 >/dev/null 2>&1 || true
+                ;;
+            "<"|",")
+                player_seek -10 >/dev/null 2>&1 || true
                 ;;
             n|N)
                 player_next >/dev/null 2>&1 || true

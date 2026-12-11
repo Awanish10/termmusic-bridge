@@ -407,6 +407,19 @@ cli_daemon_ctl() {
                 return 1
             fi
             ;;
+        seek)
+            if [[ ! "${arg:-}" =~ ^[+-]?[0-9]+$ ]]; then
+                ui_msg_err "Usage: music ctl seek <+10|-10>"
+                return 1
+            fi
+            if player_seek "$arg"; then
+                sleep 0.2
+                player_print_status
+            else
+                ui_msg_err "$LAST_ERROR_MSG"
+                return 1
+            fi
+            ;;
         shuffle)
             if player_shuffle_active_queue; then
                 ui_msg_ok "Shuffled active queue."
@@ -534,7 +547,7 @@ cli_remote_bridge() {
         live|ui|attach)
             exec ssh -t "$remote_host" "${env_prefix} music $first"
             ;;
-        status|pause|toggle|next|prev|stop|shuffle|mute|vol|volume|sleep|save)
+        status|pause|toggle|next|prev|seek|stop|shuffle|mute|vol|volume|sleep|save)
             for a in "$@"; do
                 quoted_args+=" $(printf '%q' "$a")"
             done
@@ -553,6 +566,7 @@ cli_remote_bridge() {
 
 launch_menu_auto_attach() {
     check_dependencies || exit 1
+    cleanup_stale_runtimes
     if find_active_playback_runtime; then
         CLEANUP_ON_EXIT=false
     else
@@ -717,6 +731,7 @@ main() {
     done
 
     check_dependencies || exit 1
+    cleanup_stale_runtimes
 
     if [[ "$daemon_flag" == "true" ]]; then
         configure_runtime_paths "daemon"
