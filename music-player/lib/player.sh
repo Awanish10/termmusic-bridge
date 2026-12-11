@@ -188,7 +188,7 @@ is_youtube_playlist_url() {
 
 resolve_target_for_mpv() {
     local item="$1"
-    if is_url "$item"; then
+    if is_url "$item" || [[ "$item" == ytdl://* || "$item" == edl://* || "$item" == file://* || -e "$item" ]]; then
         printf '%s' "$item"
     else
         printf 'ytdl://ytsearch1:%s' "$item"
@@ -248,6 +248,8 @@ mpv_start() {
         --really-quiet
         --ytdl=yes
         --ytdl-format="$MPV_AUDIO_FORMAT"
+        --cache=yes
+        --stream-lavf-o=reconnect=1,reconnect_streamed=1,reconnect_delay_max=5
         --volume="$CURRENT_VOLUME"
         --input-ipc-server="$MPV_SOCKET"
         --log-file="$MPV_LOG_FILE"
@@ -612,21 +614,27 @@ mpv_wait_ready_and_seek() {
     local pos_int="${pos_sec%%.*}"
     [[ ! "$pos_int" =~ ^[0-9]+$ ]] && pos_int=0
 
-    local i idle tpos
-    for (( i=0; i<32; i++ )); do
+    local i idle tpos saw_active=false
+    for (( i=0; i<60; i++ )); do
         sleep 0.25
+        mpv_is_running || return 1
         idle=$(mpv_get_prop "idle-active" 2>/dev/null || printf 'unknown')
         if [[ "$idle" == "false" ]]; then
+            saw_active=true
             tpos=$(mpv_get_prop "time-pos" 2>/dev/null || true)
             if [[ -n "$tpos" ]]; then
+                mpv_set_prop "mute" "false" "true" >/dev/null 2>&1 || true
+                mpv_set_prop "pause" "false" "true" >/dev/null 2>&1 || true
                 if (( pos_int > 1 )); then
                     mpv_cmd seek "$pos_int" absolute >/dev/null 2>&1 || true
                 fi
                 return 0
             fi
+        elif [[ "$idle" == "true" && "$saw_active" == "true" ]]; then
+            return 1
         fi
     done
-    return 0
+    return 1
 }
 
 # Prints metadata header lines followed by target<TAB>title lines for handoff
@@ -658,8 +666,10 @@ mpv_export_handoff_state() {
     printf 'META\t%s\t%s\t%s\t%s\n' "$vol" "$pos" "$ppos" "${source_name:-Handoff}"
 
     if [[ "$HAS_JQ" == "true" ]]; then
-        local pl_json
+        local pl_json reply_line
         pl_json=$(mpv_ipc '{"command":["get_property","playlist"]}' 2>/dev/null || true)
+        reply_line=$(printf '%s\n' "$pl_json" | grep -m1 '"error":' || true)
+        [[ -n "$reply_line" ]] && pl_json="$reply_line"
         if [[ -n "$pl_json" ]]; then
             local rows
             rows=$(printf '%s\n' "$pl_json" | jq -r '.data[]? | [(.filename // ""), (.title // .filename // "")] | @tsv' 2>/dev/null || true)
@@ -1003,21 +1013,27 @@ mpv_wait_ready_and_seek() {
     local pos_int="${pos_sec%%.*}"
     [[ ! "$pos_int" =~ ^[0-9]+$ ]] && pos_int=0
 
-    local i idle tpos
-    for (( i=0; i<32; i++ )); do
+    local i idle tpos saw_active=false
+    for (( i=0; i<60; i++ )); do
         sleep 0.25
+        mpv_is_running || return 1
         idle=$(mpv_get_prop "idle-active" 2>/dev/null || printf 'unknown')
         if [[ "$idle" == "false" ]]; then
+            saw_active=true
             tpos=$(mpv_get_prop "time-pos" 2>/dev/null || true)
             if [[ -n "$tpos" ]]; then
+                mpv_set_prop "mute" "false" "true" >/dev/null 2>&1 || true
+                mpv_set_prop "pause" "false" "true" >/dev/null 2>&1 || true
                 if (( pos_int > 1 )); then
                     mpv_cmd seek "$pos_int" absolute >/dev/null 2>&1 || true
                 fi
                 return 0
             fi
+        elif [[ "$idle" == "true" && "$saw_active" == "true" ]]; then
+            return 1
         fi
     done
-    return 0
+    return 1
 }
 
 # Prints metadata header lines followed by target<TAB>title lines for handoff
@@ -1049,8 +1065,10 @@ mpv_export_handoff_state() {
     printf 'META\t%s\t%s\t%s\t%s\n' "$vol" "$pos" "$ppos" "${source_name:-Handoff}"
 
     if [[ "$HAS_JQ" == "true" ]]; then
-        local pl_json
+        local pl_json reply_line
         pl_json=$(mpv_ipc '{"command":["get_property","playlist"]}' 2>/dev/null || true)
+        reply_line=$(printf '%s\n' "$pl_json" | grep -m1 '"error":' || true)
+        [[ -n "$reply_line" ]] && pl_json="$reply_line"
         if [[ -n "$pl_json" ]]; then
             local rows
             rows=$(printf '%s\n' "$pl_json" | jq -r '.data[]? | [(.filename // ""), (.title // .filename // "")] | @tsv' 2>/dev/null || true)

@@ -365,9 +365,17 @@ cli_pull_handoff() {
 cli_daemon_ctl() {
     local action="${1:-status}"
     local arg="${2:-}"
-    configure_runtime_paths "daemon"
     CLEANUP_ON_EXIT=false
     check_dependencies || return 1
+
+    if [[ "$action" == "_handoff_load" ]]; then
+        if find_active_playback_runtime && [[ "$RUNTIME_DIR" != "${RUNTIME_BASE}/music-player-daemon" ]]; then
+            player_stop >/dev/null 2>&1 || true
+        fi
+        configure_runtime_paths "daemon"
+    elif ! find_active_playback_runtime; then
+        configure_runtime_paths "daemon"
+    fi
 
     case "$action" in
         status)
@@ -478,7 +486,10 @@ cli_daemon_ctl() {
                 return 1
             fi
             mpv_set_prop "mute" "false" "true" >/dev/null 2>&1 || true
-            mpv_wait_ready_and_seek "${pos:-0}"
+            if ! mpv_wait_ready_and_seek "${pos:-0}"; then
+                ui_msg_err "Timed out or failed starting pushed playback on target."
+                return 1
+            fi
             player_print_status
             ;;
         stop)
@@ -705,6 +716,8 @@ main() {
         esac
     done
 
+    check_dependencies || exit 1
+
     if [[ "$daemon_flag" == "true" ]]; then
         configure_runtime_paths "daemon"
         CLEANUP_ON_EXIT=false
@@ -713,11 +726,16 @@ main() {
         if ! mpv_is_running; then
             MUSIC_DAEMON_MODE="false"
         else
-            configure_runtime_paths "session"
+            local daemon_idle
+            daemon_idle=$(mpv_get_prop "idle-active" 2>/dev/null || printf 'true')
+            if [[ "$daemon_idle" == "true" ]]; then
+                MUSIC_DAEMON_MODE="false"
+            else
+                configure_runtime_paths "session"
+            fi
         fi
     fi
 
-    check_dependencies || exit 1
     init_directories || exit 1
 
     if [[ "$save_flag" == "true" ]]; then
